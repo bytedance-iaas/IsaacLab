@@ -264,11 +264,11 @@ def is_missing(value: Any) -> bool:
 def _has_distribution_cfg(agent_cfg: Any, model_name: str) -> bool:
     """Return whether *agent_cfg* sets the model *model_name* and it carries a distribution config to migrate.
 
-    SAC models define their action distribution themselves and are left untouched.
+    SAC and FlashSAC models define their action distribution themselves and are left untouched.
     """
     if not _has_non_missing_attr(agent_cfg, model_name):
         return False
-    return not getattr(getattr(agent_cfg, model_name), "class_name", "").startswith("SAC")
+    return not getattr(getattr(agent_cfg, model_name), "class_name", "").startswith(("SAC", "FlashSAC"))
 
 
 def _has_non_missing_attr(obj: Any, attr_name: str) -> bool:
