@@ -257,7 +257,15 @@ class NewtonQueries:
 
     @staticmethod
     def capture_graph(device: str, capture_target: Callable[[], None], *, relaxed: bool = False) -> wp.Graph:
-        """Record work without an eager warmup or graph replay, using Warp's public capture API."""
+        """Record work without an eager warmup or graph replay, using Warp's public capture API.
+
+        On a CPU device Warp records the launch stream through API capture; replaying it removes the per-launch
+        dispatch cost. CPU devices have no streams, so the capture is opened on the device itself.
+        """
+        if not wp.get_device(device).is_cuda:
+            with NewtonQueries._paused_gc(), wp.ScopedCapture(device=device) as capture:
+                capture_target()
+            return capture.graph
         stream = wp.get_stream(device)
         mode = wp.CaptureMode.THREAD_LOCAL
         if relaxed:
@@ -733,7 +741,7 @@ class NewtonManager(PhysicsManager):
         cfg = PhysicsManager._cfg
         device = PhysicsManager._device
         physics_dt = cls._solver_dt * cls._num_substeps
-        use_graph = cfg is not None and cfg.use_cuda_graph and cls._graph is not None and "cuda" in device  # type: ignore[union-attr]
+        use_graph = cfg is not None and cfg.use_cuda_graph and cls._graph is not None  # type: ignore[union-attr]
 
         if cls._is_all_graphable():
             # --- All actuators are graph-safe: actuators + solver in one graph ---
@@ -1639,12 +1647,16 @@ class NewtonManager(PhysicsManager):
 
     @classmethod
     def _invalidate_graph(cls) -> None:
-        """Schedule capture after reset and decimation setup, without advancing physics."""
+        """Schedule capture after reset and decimation setup, without advancing physics.
+
+        Capture is gated on :attr:`NewtonCfg.use_cuda_graph` alone, not on the device kind: Warp captures a
+        graph on CUDA devices and, through API capture, on CPU devices as well.
+        """
         NewtonManager._graph = None
         NewtonManager._graph_capture_pending = False
         cfg = PhysicsManager._cfg
         device = PhysicsManager._device
-        if cfg is None or device is None or not cfg.use_cuda_graph or "cuda" not in device:
+        if cfg is None or device is None or not cfg.use_cuda_graph:
             return
         if not cls._supports_cuda_graph_capture():
             logger.warning(
