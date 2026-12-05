@@ -72,6 +72,10 @@ def create_rsl_rl_runner(
         return OnPolicyRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     if agent_cfg.class_name == "DistillationRunner":
         return DistillationRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+    if agent_cfg.class_name == "OffPolicyRunner":
+        from rsl_rl.runners import OffPolicyRunner  # only present with sac_port applied
+
+        return OffPolicyRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     raise ValueError(f"Unsupported runner class: {agent_cfg.class_name}")
 
 
@@ -232,11 +236,11 @@ def handle_deprecated_rsl_rl_cfg(agent_cfg: RslRlBaseRunnerCfg, installed_versio
         # Handle new distribution configuration
         if installed_version < _V5_0_0:
             for model_name in _MODEL_CFG_NAMES:
-                if _has_non_missing_attr(agent_cfg, model_name):
+                if _has_distribution_cfg(agent_cfg, model_name):
                     _validate_old_stochastic_cfg(getattr(agent_cfg, model_name))
         else:  # rsl-rl >= 5.0.0
             for model_name in _MODEL_CFG_NAMES:
-                if _has_non_missing_attr(agent_cfg, model_name):
+                if _has_distribution_cfg(agent_cfg, model_name):
                     _update_distribution_cfg(getattr(agent_cfg, model_name))
 
     if isinstance(getattr(agent_cfg, "algorithm", None), RslRlPpoAlgorithmCfg) and hasattr(
@@ -255,6 +259,16 @@ def handle_deprecated_rsl_rl_cfg(agent_cfg: RslRlBaseRunnerCfg, installed_versio
 def is_missing(value: Any) -> bool:
     """Return whether a config value is the dataclass ``MISSING`` sentinel."""
     return isinstance(value, type(MISSING))
+
+
+def _has_distribution_cfg(agent_cfg: Any, model_name: str) -> bool:
+    """Return whether *agent_cfg* sets the model *model_name* and it carries a distribution config to migrate.
+
+    SAC models define their action distribution themselves and are left untouched.
+    """
+    if not _has_non_missing_attr(agent_cfg, model_name):
+        return False
+    return not getattr(getattr(agent_cfg, model_name), "class_name", "").startswith("SAC")
 
 
 def _has_non_missing_attr(obj: Any, attr_name: str) -> bool:
