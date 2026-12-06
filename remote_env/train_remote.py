@@ -41,6 +41,12 @@ p.add_argument("--seed", type=int, default=42)
 p.add_argument("--device", default="cuda:0")
 p.add_argument("--run_name", default="remote")
 p.add_argument(
+    "--npu_hf32",
+    type=int,
+    default=1,
+    help="NPU learner: 1 lets matmul run in reduced precision (HF32, the counterpart of TF32 on CUDA), 0 keeps FP32",
+)
+p.add_argument(
     "--resume", default=None, help="checkpoint to continue from (PPO; SAC restarts with an empty replay buffer)"
 )
 args = p.parse_args()
@@ -68,6 +74,11 @@ if torch.cuda.is_available():
     torch.cuda.manual_seed_all(args.seed)
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
+if args.device.startswith("npu"):
+    import torch_npu  # noqa: F401
+
+    torch.npu.matmul.allow_hf32 = bool(args.npu_hf32)
+    print("npu matmul allow_hf32:", torch.npu.matmul.allow_hf32, flush=True)
 env = MultiRemoteVecEnv(args.target.split(","), os.environ["ENV_TOKEN"], authority=args.authority)
 print("connected:", env.cfg, "agent:", agent_cfg.class_name, flush=True)
 log_dir = os.path.join(
