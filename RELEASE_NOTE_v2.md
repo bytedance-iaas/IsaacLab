@@ -17,6 +17,7 @@ v2.0 让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。�
 - **SAC 与 FlashSAC**：以补丁形式加到 rsl-rl-lib 5.5.1 上（`sac_port/apply.sh`），与 PPO 共用训练入口，上游的训练脚本也可以直接使用。G1 平地与粗糙地形自带任务配置，用 `--agent` 切换：SAC 为 `rsl_rl_sac_cfg_entry_point`，FlashSAC 为 `rsl_rl_flashsac_cfg_entry_point`。粗糙地形上 SAC 的 reward 约为 PPO 的两倍。
 - **CPU 图回放**：Newton 在 CPU 上也能把一个控制步的计算录成图再回放，CPU 仿真每次迭代快约 15%。
 - **容器镜像**：基于 Isaac Lab v3.0.0 官方镜像，提供 580 驱动和 535 / 550 驱动两个变体。
+- **世界模型训练（SuperMimic）**：把 SuperMimic 官方代码移植到 Isaac Lab 上（PhysX / Newton），并新增一条不需要参考动作的任务路径，可以直接按速度指令训练 G1 平地行走。详见“世界模型训练”一节。
 
 ## 完整流程：起仿真 → 训练 → 取 checkpoint
 
@@ -114,6 +115,35 @@ v2.0 让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。�
 - **环境数加到吞吐上限**（4090、4090D、A30 为 32768，L20 为 16384，L4 为 8192）：仍然更快，倍数降到 1.12～1.60；这时 NPU 的利用率只有 11%～35%，一张 NPU 还有余量带更多的仿真。
 - **reward**：4096 个环境、600 次迭代，五种显卡各两个随机种子共 10 次训练，末 50 次迭代的均值为 23.67，1 次低于 15；只用显卡训练的同一任务均值在 22～25 之间。
 
+## 世界模型训练（SuperMimic）
+
+[SuperMimic](https://github.com/HybridRobotics/supermimic) 是一种基于世界模型的人形机器人训练方法：用仿真数据学一个预测机器人下一步状态的神经网络（世界模型），策略的更新在世界模型里推演完成，仿真器只负责采集数据。这部分与上文的昇腾训练相互独立，在一张 NVIDIA 显卡上运行。代码在 `scripts/supermimic_official/` 和 `scripts/supermimic_flat/`，说明见 `scripts/supermimic_flat/README.md`。
+
+- **官方代码移植**（`scripts/supermimic_official/`）：官方代码只能在 mjlab 上运行。移植版的算法文件与官方逐字相同，只重写了环境一层，PhysX 和 Newton 用 `--physics` 切换。G1 动作跟踪（40 段 LAFAN1 动作）训练 20000 次更新后，跟踪得分 Newton 为 0.868、PhysX 为 0.872，40 段动作全部完成，用时分别为 2.35 小时和 2.85 小时（一张 4090，单个随机种子）。
+- **不需要参考动作的行走任务**（`scripts/supermimic_flat/`）：官方代码的奖励、终止、起始状态都依赖参考动作，只能做动作跟踪；它自带的速度指令通道仍用跟踪奖励，实测线速度误差为 0.26～0.35 m/s。我们保留算法不变，替换了任务一层：速度指令独立采样，奖励和摔倒判定改成只用机器人状态计算，使它们可以在世界模型的推演里求值。奖励的各项和权重取自 Isaac Lab 自带的 G1 平地任务。
+- **两种机器人都可用**：官方代码使用的 29 关节 G1（`train_flat.py`），和 Isaac Lab 自带任务 `Isaac-Velocity-Flat-G1` 的 37 关节 G1（`stock_g1/train_stock.py`，仿真一侧保持自带任务原样）。
+- **世界模型可以跨任务复用**：29 关节 G1 上，动作跟踪训练得到的世界模型可以直接作为行走任务的起点（`--wm_init`），训练中继续更新。
+
+行走任务的结果（Newton，一张 4090，4096 个环境，每行单个随机种子）。评测为每个环境拿一条固定指令走 10 秒（前向 0～1 m/s、侧向 ±0.5 m/s、转向 ±1 rad/s），统计不摔的比例和速度误差。
+
+| 机器人 | 做法 | 训练量 | 仿真步数 | 10 秒不摔比例 | 线速度误差 | 转向误差 |
+|---|---|---|---|---|---|---|
+| 29 关节 G1 | 世界模型从头训 | 1000 次更新 | 1030 万 | 1.00 | 0.052 m/s | 0.090 rad/s |
+| 29 关节 G1 | 世界模型取自动作跟踪训练 | 500 次更新 | 510 万 | 1.00 | 0.057 m/s | 0.063 rad/s |
+| 29 关节 G1 | 世界模型取自动作跟踪训练 | 5000 次更新 | 5120 万 | 1.00 | 0.018 m/s | 0.041 rad/s |
+
+在自带任务 `Isaac-Velocity-Flat-G1` 上与自带的 PPO 配置对比（同一个评测脚本，达标指不摔比例 ≥ 0.99、线速度误差 ≤ 0.08 m/s、转向误差 ≤ 0.10 rad/s，误差按 10 秒内的平均速度计算）：
+
+| 方法 | 达标时的训练量 | 仿真步数 | wall clock |
+|---|---|---|---|
+| 自带 PPO | 300～400 次迭代之间 | 2950 万～3930 万 | 3.8～5.0 min |
+| SuperMimic，世界模型从头训 | 750～1000 次更新之间 | 770 万～1030 万 | 5.9～7.2 min（其中约 2 min 为启动时的编译） |
+
+- **仿真步数**：SuperMimic 达标所需的仿真步数约为 PPO 的四分之一到三分之一。
+- **wall clock**：世界模型从头训时不比 PPO 快。29 关节 G1 上，使用已有的世界模型把达标所需的更新次数减少约一半。
+- **收敛后的精度**：两种方法相同，平均速度口径的线速度误差都约为 0.04 m/s。
+- **对比的不对等之处**：PPO 训练时带自带任务的随机推力和观测噪声，SuperMimic 训练时不带推力，评测时两者都不带。
+
 ## 容器镜像
 
 `docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码并打上 SAC / FlashSAC 补丁。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
@@ -144,6 +174,11 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 | `remote_env/serve_persist.sh` | 异构：起常驻仿真服务 |
 | `remote_env/train_remote.py` | 连接仿真地址训练 |
 
+| `scripts/supermimic_official/train.py` | SuperMimic 动作跟踪训练（29 关节 G1） |
+| `scripts/supermimic_flat/train_flat.py` | SuperMimic 平地行走训练（29 关节 G1） |
+| `scripts/supermimic_flat/stock_g1/train_stock.py` | SuperMimic 训练自带任务 `Isaac-Velocity-Flat-G1` |
+| `scripts/supermimic_flat/stock_g1/eval_stock.py` | 用同一套评测给 SuperMimic 和 PPO 的 checkpoint 打分 |
+
 `train_remote.py` 的主要参数：`--agent` 选 PPO / SAC / FlashSAC，`--device` 选 NPU / GPU，`--mode` 选串行或异构重叠，`--npu_hf32` 开关 NPU 的降精度矩阵乘法（默认开），`--resume` 续训（仅 PPO）。所有仿真端与学习端之间的调用都要求同一个 `ENV_TOKEN`。
 
 ## 已知限制
@@ -155,6 +190,10 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 - SAC 和 FlashSAC 不能从 checkpoint 续训（经验回放缓冲区不落盘），中断后只能从头训练。
 - SAC 平地的 reward 在不同随机种子之间波动较大，本文各表均为单个种子。
 - 已验证任务仅为 G1 速度跟踪（平地与粗糙地形）。
+- SuperMimic 的世界模型不能冻结后单独当作仿真器使用：冻结后训练出的策略会利用世界模型的误差，训练中必须继续更新。
+- SuperMimic 的策略输入为机器人的真实状态（含机体线速度和高度），尚未验证只用机载传感器量的配置。
+- SuperMimic 的奖励必须能由机器人状态算出；外力（如随机推力）不在世界模型的输入里，训练时需要关闭。
+- SuperMimic 部分未在昇腾 NPU 上验证，本文各表均为单个随机种子。
 
 ## 快速开始
 
