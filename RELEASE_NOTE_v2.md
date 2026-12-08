@@ -2,7 +2,7 @@
 
 分支 `release-v2`  ·  基线 Isaac Lab v3.0.0（Isaac Sim 6.2、rsl-rl-lib 5.5.1）
 
-v2 包含两部分：昇腾 NPU 训练支持，和基于世界模型的训练方法 SuperMimic（见“世界模型训练”一节）。
+v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法 SuperMimic（见“SuperMimic 训练”一节），以及 SO-ARM101 机械臂任务和浏览器查看训练画面（见同名两节）。
 
 昇腾部分让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 gRPC
 连接，可以分开部署：仿真可以放在 NVIDIA 显卡上，也可以用 Newton 的 CPU 后端放在昇腾服务器自己的 CPU 上。
@@ -19,7 +19,9 @@ v2 包含两部分：昇腾 NPU 训练支持，和基于世界模型的训练方
 - **SAC 与 FlashSAC**：以补丁形式加到 rsl-rl-lib 5.5.1 上（`sac_port/apply.sh`），与 PPO 共用训练入口，上游的训练脚本也可以直接使用。G1 平地与粗糙地形自带任务配置，用 `--agent` 切换：SAC 为 `rsl_rl_sac_cfg_entry_point`，FlashSAC 为 `rsl_rl_flashsac_cfg_entry_point`。粗糙地形上 SAC 的 reward 约为 PPO 的两倍。
 - **CPU 图回放**：Newton 在 CPU 上也能把一个控制步的计算录成图再回放，CPU 仿真每次迭代快约 15%。
 - **容器镜像**：基于 Isaac Lab v3.0.0 官方镜像，提供 580 驱动和 535 / 550 驱动两个变体。
-- **世界模型训练（SuperMimic）**：把 SuperMimic 官方代码移植到 Isaac Lab 上，并让它可以不依赖参考动作、直接按速度指令训练 G1 平地行走；提供两个预训练世界模型。定位是降低训练所需的仿真量：在自带任务 `Isaac-Velocity-Flat-G1` 上达到相同的行走精度，所需的仿真步数约为自带 PPO 的四分之一，使用预训练世界模型时约为十分之一。
+- **SO-ARM101 机械臂**：v1 的 reach、lift、抓放三个任务迁移到 Isaac Lab 3.0，任务名不变，使用统一训练入口；修复了迁移中出现的底座固定与启动崩溃问题，以及 v1 即存在的 reach 训练发散。
+- **浏览器查看训练画面**：改用上游自带的 `--viz viser`，由浏览器绘制场景，不依赖显卡的视频编码器。
+- **SuperMimic 训练**：把 SuperMimic 官方代码移植到 Isaac Lab 上，并让它可以不依赖参考动作、直接按速度指令训练 G1 平地行走；提供两个预训练世界模型。定位是降低训练所需的仿真量：在自带任务 `Isaac-Velocity-Flat-G1` 上达到相同的行走精度，所需的仿真步数约为自带 PPO 的四分之一，使用预训练世界模型时约为十分之一。
 
 ## 完整流程：起仿真 → 训练 → 取 checkpoint
 
@@ -117,7 +119,7 @@ v2 包含两部分：昇腾 NPU 训练支持，和基于世界模型的训练方
 - **环境数加到吞吐上限**（4090、4090D、A30 为 32768，L20 为 16384，L4 为 8192）：仍然更快，倍数降到 1.12～1.60；这时 NPU 的利用率只有 11%～35%，一张 NPU 还有余量带更多的仿真。
 - **reward**：4096 个环境、600 次迭代，五种显卡各两个随机种子共 10 次训练，末 50 次迭代的均值为 23.67，1 次低于 15；只用显卡训练的同一任务均值在 22～25 之间。
 
-## 世界模型训练（SuperMimic）
+## SuperMimic 训练
 
 [SuperMimic](https://github.com/HybridRobotics/supermimic) 是一种基于世界模型的人形机器人训练方法。世界模型是一个由仿真数据训练的神经网络，输入机器人当前的状态和动作，预测下一步的状态。PPO 这类方法让策略直接在仿真器里试错；SuperMimic 则让策略在世界模型里连续预测若干步，根据预测的结果更新策略，仿真器只提供训练世界模型的数据和预测的起点。策略的试错不再占用仿真器，训练所需的仿真步数（环境数与每个环境推进步数之积）因此减少。
 
@@ -229,9 +231,36 @@ G1 跟踪 40 段 LAFAN1 动作，20000 次更新，一张 4090，单个随机种
 | Newton | 0.868 | 40 / 40 | 2.35 小时 |
 | PhysX | 0.872 | 40 / 40 | 2.85 小时 |
 
+## SO-ARM101 机械臂
+
+v1 的三个任务迁移到 Isaac Lab 3.0，放在 `isaaclab_tasks.contrib.so_arm101`，任务名与 v1 相同（`Isaac-SO-ARM101-Reach-v0`、`Isaac-SO-ARM101-Lift-Cube-v0`、`Isaac-SO-ARM101-PnP-Bin-v0`），使用 Isaac Lab 的统一训练入口，不再需要 v1 的包专用入口。奖励、观测、终止、随机化、机器人参数和 PPO 超参与 v1 相同，以下几处除外：
+
+- **底座固定方式**：Isaac Sim 6 的 URDF 导入器生成的底座固定关节，在环境复制后锚点不随各环境的原点更新，除第一个环境外的机械臂全部被拉离原位而发散。加载前将关节树根移到根关节上，与官方 SO-101 资产的写法一致。
+- **启动崩溃**：lift 与抓放任务原有的 `mdp` 星号导入会在仿真启动前加载 scipy，Kit 启动时 fork 子进程触发 scipy 的 OpenBLAS 回调而崩溃。改为按需加载。
+- **reach 的动作裁剪**：v1 的 reach 在训练中途个别环境的动作增长到约 10⁸，PPO 发散后因噪声标准差为负而崩溃，v1 与迁移后的版本均复现。训练配置中增加 `clip_actions = 10`，该值不限制任何关节的全行程（最大需要 6.5）。这是对 v1 训练配置的修改。
+- **碰撞形状**：新导入器不再把圆柱碰撞体替换为胶囊体，机械臂的碰撞几何与 v1 不同，无法消除。
+
+同一台机器（RTX 4090）、同一配置（4096 个环境，随机种子 42，各任务默认迭代次数）下 v1 与 v2 的训练结果，数值为末 50 次迭代的均值：
+
+| 任务 | v1 | v2 |
+|---|---|---|
+| lift，1500 次迭代 | 平均奖励 27.0 | 平均奖励 44.8 |
+| 抓放，1500 次迭代 | 平均奖励 44.5，入箱结束的回合占 5.1% | 平均奖励 76.4，入箱结束的回合占 7.1% |
+| reach，1000 次迭代 | 第 346 次迭代崩溃（种子 1 可跑完，末端位置误差 3.5 cm） | 加动作裁剪后跑完，末端位置误差 2.7 cm |
+
+每项仅一个随机种子，v2 数值高于 v1 只说明迁移后可以正常训练，不足以说明 v2 优于 v1。两个版本每次迭代的用时相近。用 v2 的 lift 模型回放，可正常录制视频并导出 `policy.onnx` / `policy.pt`。
+
+## 浏览器查看训练画面
+
+v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，没有视频编码器的训练卡（A30、A100 等）需要专门的推流链路。v2 改用上游 Isaac Lab 3.0 自带的 `--viz viser`：容器只发送机器人模型和每一帧的位姿，由浏览器绘制，不需要视频编码器。训练命令加 `--viz viser` 后，容器内 8080 端口提供网页，经 `kubectl port-forward` 转到本机即可打开。
+
+- **实测**（G1 平地，64 个环境）：浏览器中可实时看到全部机器人及指令速度与实际速度的箭头，可暂停仿真、重置回合。
+- **对训练速度的影响**：浏览器连接期间每次迭代约 0.83 秒，未连接时约 0.36 秒，关闭页面后即恢复。
+- **与 v1 的差异**：查看器本身没有访问控制，靠端口转发限制访问；视角不自动跟随，需在浏览器中自行调整。
+
 ## 容器镜像
 
-`docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码并打上 SAC / FlashSAC 补丁。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
+`docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的两类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），以及 SuperMimic 所需的 tyro。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
 
 | 变体 | 构建参数 | torch | 适用驱动 |
 |---|---|---|---|
@@ -258,28 +287,12 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 | `remote_env/serve_shards.sh` | 纯 NPU：起多个 CPU 仿真进程并绑核 |
 | `remote_env/serve_persist.sh` | 异构：起常驻仿真服务 |
 | `remote_env/train_remote.py` | 连接仿真地址训练 |
-
 | `scripts/supermimic_official/train.py` | SuperMimic 动作跟踪训练（29 关节 G1） |
 | `scripts/supermimic_flat/train_flat.py` | SuperMimic 平地行走训练（29 关节 G1） |
 | `scripts/supermimic_flat/stock_g1/train_stock.py` | SuperMimic 训练自带任务 `Isaac-Velocity-Flat-G1` |
 | `scripts/supermimic_flat/stock_g1/eval_stock.py` | 用同一套评测给 SuperMimic 和 PPO 的 checkpoint 打分 |
 
 `train_remote.py` 的主要参数：`--agent` 选 PPO / SAC / FlashSAC，`--device` 选 NPU / GPU，`--mode` 选串行或异构重叠，`--npu_hf32` 开关 NPU 的降精度矩阵乘法（默认开），`--resume` 续训（仅 PPO）。所有仿真端与学习端之间的调用都要求同一个 `ENV_TOKEN`。
-
-## 已知限制
-
-- 异构形态每步一次网络往返，延迟直接累加到训练时间，两端应放在同一局域网内。
-- 异构形态当前为明文传输（h2c，无 TLS），只适合受信网络。
-- 一个仿真服务同时只服务一个学习端。
-- 异构重叠不支持 FlashSAC。
-- SAC 和 FlashSAC 不能从 checkpoint 续训（经验回放缓冲区不落盘），中断后只能从头训练。
-- SAC 平地的 reward 在不同随机种子之间波动较大，本文各表均为单个种子。
-- 已验证任务仅为 G1 速度跟踪（平地与粗糙地形）。
-- SuperMimic 的世界模型不能冻结后单独当作仿真器使用：冻结后训练出的策略会利用世界模型的误差，训练中必须继续更新。
-- SuperMimic 的策略输入为机器人的真实状态（含机体线速度和高度），尚未验证只用机载传感器量的配置。
-- SuperMimic 的奖励必须能由机器人状态算出；外力（如随机推力）不在世界模型的输入里，训练时需要关闭。
-- SuperMimic 部分未在昇腾 NPU 上验证；除与 PPO 的对比为 3 个随机种子外，其余各表为单个随机种子。
-- SuperMimic 没有比较步态质量，也没有做带推力的评测。
 
 ## 快速开始
 
@@ -312,7 +325,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Veloc
   --target <NVIDIA 机器地址>:18990 --device npu:0 --agent rsl_rl_sac_cfg_entry_point --mode overlap --iters 600
 ```
 
-SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡，另需 `pip install tensordict tyro mujoco`）：
+SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡）：
 
 ```bash
 # 1. 预训练世界模型: 在“后退行走”上训练, 得到 runs/pre/ckpt_005000.pt (已提供, 可跳过)
@@ -323,4 +336,14 @@ python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --wm_init
 
 # 3. 评测; PPO 的 checkpoint 用 --kind ppo --run logs/rsl_rl/g1_flat/<运行目录>
 python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
+```
+
+SO-ARM101 抓放（一张 NVIDIA 显卡，PhysX）：
+
+```bash
+# 训练; 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
+python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
+# 回放并录制视频, 同时导出 policy.onnx / policy.pt 到 checkpoint 同级的 exported/ 目录
+python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 \
+  --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<运行目录>/model_1499.pt
 ```

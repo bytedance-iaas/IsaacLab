@@ -58,8 +58,15 @@ RUN if [ "${TORCH_CUDA}" != "cu130" ]; then \
 # SAC and FlashSAC for the locked rsl-rl-lib (sac_port/README.md).
 RUN PATH=${VIRTUAL_ENV}/bin:${PATH} bash ${ISAACLAB_PATH}/sac_port/apply.sh
 
-# Fail the build if the variant does not carry the torch build it was asked for or the port did not apply.
-RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algorithms as a; \
+# Packages the base image leaves out:
+#   - the `video` extra: `train.py` / `play.py --video` need MoviePy and its ffmpeg backend (versions of uv.lock);
+#   - tyro, imported by the SuperMimic runner (scripts/supermimic_official); not in uv.lock, version as tested.
+RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache --index-url "${PYPI_INDEX_URL}" \
+        "moviepy==1.0.3" "imageio-ffmpeg==0.6.0" "proglog==0.1.12" "tyro==1.0.6"
+
+# Fail the build if the variant does not carry the torch build it was asked for, the port did not apply, or
+# video recording or the SuperMimic dependencies are unavailable.
+RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algorithms as a, moviepy.editor, tyro, tensordict, mujoco; \
 assert torch.__version__ == '${TORCH_VERSION}+${TORCH_CUDA}', torch.__version__; \
 r.OffPolicyRunner, a.SAC, a.FlashSAC; print('torch', torch.__version__, 'CUDA', torch.version.cuda)"
 
