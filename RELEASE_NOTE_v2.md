@@ -1,8 +1,10 @@
-# Isaac Lab 昇腾训练支持 v2.0 发布说明
+# IsaacLab（火山引擎版）Release Note · v2
 
-**发布日期：2026-12-04**  ·  分支 `release-v2`  ·  基线 Isaac Lab v3.0.0（Isaac Sim 6.2、rsl-rl-lib 5.5.1）
+分支 `release-v2`  ·  基线 Isaac Lab v3.0.0（Isaac Sim 6.2、rsl-rl-lib 5.5.1）
 
-v2.0 让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 gRPC
+v2 包含两部分：昇腾 NPU 训练支持，和基于世界模型的训练方法 SuperMimic（见“世界模型训练”一节）。
+
+昇腾部分让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 gRPC
 连接，可以分开部署：仿真可以放在 NVIDIA 显卡上，也可以用 Newton 的 CPU 后端放在昇腾服务器自己的 CPU 上。
 算法支持 PPO、SAC 和 FlashSAC，共用一个训练入口，产出的 checkpoint 与上游 rsl-rl 格式相同。已验证任务为 Unitree G1
 人形机器人速度跟踪（平地 `Isaac-Velocity-Flat-G1`、粗糙地形 `Isaac-Velocity-Rough-G1`），物理后端为 Newton / MJWarp。
@@ -17,7 +19,7 @@ v2.0 让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。�
 - **SAC 与 FlashSAC**：以补丁形式加到 rsl-rl-lib 5.5.1 上（`sac_port/apply.sh`），与 PPO 共用训练入口，上游的训练脚本也可以直接使用。G1 平地与粗糙地形自带任务配置，用 `--agent` 切换：SAC 为 `rsl_rl_sac_cfg_entry_point`，FlashSAC 为 `rsl_rl_flashsac_cfg_entry_point`。粗糙地形上 SAC 的 reward 约为 PPO 的两倍。
 - **CPU 图回放**：Newton 在 CPU 上也能把一个控制步的计算录成图再回放，CPU 仿真每次迭代快约 15%。
 - **容器镜像**：基于 Isaac Lab v3.0.0 官方镜像，提供 580 驱动和 535 / 550 驱动两个变体。
-- **世界模型训练（SuperMimic）**：把 SuperMimic 官方代码移植到 Isaac Lab 上（PhysX / Newton），并新增一条不需要参考动作的任务路径，可以直接按速度指令训练 G1 平地行走。详见“世界模型训练”一节。
+- **世界模型训练（SuperMimic）**：把 SuperMimic 官方代码移植到 Isaac Lab 上，并让它可以不依赖参考动作、直接按速度指令训练 G1 平地行走；提供两个预训练世界模型。在自带任务 `Isaac-Velocity-Flat-G1` 上，使用预训练世界模型时达标所需的仿真步数约为自带 PPO 的十分之一。
 
 ## 完整流程：起仿真 → 训练 → 取 checkpoint
 
@@ -117,32 +119,72 @@ v2.0 让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。�
 
 ## 世界模型训练（SuperMimic）
 
-[SuperMimic](https://github.com/HybridRobotics/supermimic) 是一种基于世界模型的人形机器人训练方法：用仿真数据学一个预测机器人下一步状态的神经网络（世界模型），策略的更新在世界模型里推演完成，仿真器只负责采集数据。这部分与上文的昇腾训练相互独立，在一张 NVIDIA 显卡上运行。代码在 `scripts/supermimic_official/` 和 `scripts/supermimic_flat/`，说明见 `scripts/supermimic_flat/README.md`。
+[SuperMimic](https://github.com/HybridRobotics/supermimic) 是一种基于世界模型的人形机器人训练方法：用仿真数据学一个预测机器人下一步状态的神经网络（世界模型），策略的更新在世界模型里推演完成，仿真器只负责采集数据。官方代码只能在 mjlab 上训练一种任务：让 G1 跟踪参考动作。
 
-- **官方代码移植**（`scripts/supermimic_official/`）：官方代码只能在 mjlab 上运行。移植版的算法文件与官方逐字相同，只重写了环境一层，PhysX 和 Newton 用 `--physics` 切换。G1 动作跟踪（40 段 LAFAN1 动作）训练 20000 次更新后，跟踪得分 Newton 为 0.868、PhysX 为 0.872，40 段动作全部完成，用时分别为 2.35 小时和 2.85 小时（一张 4090，单个随机种子）。
-- **不需要参考动作的行走任务**（`scripts/supermimic_flat/`）：官方代码的奖励、终止、起始状态都依赖参考动作，只能做动作跟踪；它自带的速度指令通道仍用跟踪奖励，实测线速度误差为 0.26～0.35 m/s。我们保留算法不变，替换了任务一层：速度指令独立采样，奖励和摔倒判定改成只用机器人状态计算，使它们可以在世界模型的推演里求值。奖励的各项和权重取自 Isaac Lab 自带的 G1 平地任务。
-- **两种机器人都可用**：官方代码使用的 29 关节 G1（`train_flat.py`），和 Isaac Lab 自带任务 `Isaac-Velocity-Flat-G1` 的 37 关节 G1（`stock_g1/train_stock.py`，仿真一侧保持自带任务原样）。
-- **世界模型可以跨任务复用**：29 关节 G1 上，动作跟踪训练得到的世界模型可以直接作为行走任务的起点（`--wm_init`），训练中继续更新。
+本版本在官方代码之上做了四件官方代码做不到的事：
 
-行走任务的结果（Newton，一张 4090，4096 个环境，每行单个随机种子）。评测为每个环境拿一条固定指令走 10 秒（前向 0～1 m/s、侧向 ±0.5 m/s、转向 ±1 rad/s），统计不摔的比例和速度误差。
+1. **在 Isaac Lab 上运行**。官方代码只支持 mjlab。移植版的算法文件与官方逐字相同，只重写了环境一层，PhysX 和 Newton 用 `--physics` 切换。
+2. **不需要参考动作，直接按速度指令训练平地行走**。官方代码的奖励、终止、起始状态都依赖参考动作；它自带的速度指令通道仍用跟踪奖励，线速度误差为 0.26～0.35 m/s。我们保留算法不变，替换了任务一层，线速度误差降到 0.02～0.07 m/s。
+3. **直接训练 Isaac Lab 自带的任务**。`Isaac-Velocity-Flat-G1` 用的是另一种 G1（37 关节），仿真一侧保持自带任务原样，不需要额外的机器人模型文件。使用预训练世界模型时，达标所需的仿真步数约为自带 PPO 的十分之一，wall clock 为 3.8～4.5 min，PPO 为 5.0～6.8 min。
+4. **提供两个预训练世界模型，并验证了跨任务复用**。世界模型学的是这台机器人的动力学，与任务无关：在一个任务上训练得到的世界模型，用作另一个任务的起点，达标所需的更新次数减少到三分之一到一半。
 
-| 机器人 | 做法 | 训练量 | 仿真步数 | 10 秒不摔比例 | 线速度误差 | 转向误差 |
-|---|---|---|---|---|---|---|
-| 29 关节 G1 | 世界模型从头训 | 1000 次更新 | 1030 万 | 1.00 | 0.052 m/s | 0.090 rad/s |
-| 29 关节 G1 | 世界模型取自动作跟踪训练 | 500 次更新 | 510 万 | 1.00 | 0.057 m/s | 0.063 rad/s |
-| 29 关节 G1 | 世界模型取自动作跟踪训练 | 5000 次更新 | 5120 万 | 1.00 | 0.018 m/s | 0.041 rad/s |
+这部分与上文的昇腾训练相互独立，在一张 NVIDIA 显卡上运行。代码在 `scripts/supermimic_official/`（官方代码移植）和 `scripts/supermimic_flat/`（行走任务），英文说明见 `scripts/supermimic_flat/README.md`。
 
-在自带任务 `Isaac-Velocity-Flat-G1` 上与自带的 PPO 配置对比（同一个评测脚本，达标指不摔比例 ≥ 0.99、线速度误差 ≤ 0.08 m/s、转向误差 ≤ 0.10 rad/s，误差按 10 秒内的平均速度计算）：
+### 行走任务是怎么做的
 
-| 方法 | 达标时的训练量 | 仿真步数 | wall clock |
+- **指令**：前向 0～1 m/s、侧向 ±0.5 m/s、转向 ±1 rad/s，独立随机采样，不再从参考动作里提取。
+- **奖励**：各项和权重取自 Isaac Lab 自带的 G1 平地任务，全部改成只用机器人状态计算，使它们可以在世界模型的推演里求值。两项依赖脚底接触力传感器的奖励换成了用脚的高度判断的近似。
+- **终止**：骨盆过低或倾斜过大判为摔倒，代替自带任务的“躯干触地”。
+- **算法**：世界模型、它的训练、回放缓冲、策略更新和训练主循环都是官方文件，没有改动。
+
+### 预训练世界模型
+
+| | 29 关节 G1 | 37 关节 G1 |
+|---|---|---|
+| 对应的机器人 | 官方 SuperMimic 使用的 G1，电机参数按真实电机设置 | Isaac Lab 自带任务 `Isaac-Velocity-Flat-G1` 的 G1 |
+| 训练数据 | 动作跟踪训练的全过程：40 段 LAFAN1 动作，20000 次更新，约 2 亿仿真步 | “后退行走”任务（前向指令 −1～0 m/s）训练的全过程：5000 次更新，约 5100 万仿真步 |
+| 训练用时（一张 4090） | 2.35 小时 | 28 分钟 |
+| 已验证可用于 | 平地前进行走 | 平地前进行走 |
+| 文件名 | `supermimic_wm_g1_29dof_tracking.pt`（35 MB） | `supermimic_wm_g1_37dof_backward.pt`（35 MB） |
+| 下载地址 | 待提供 | 待提供 |
+
+- **文件内容**：只含世界模型（网络权重和输入归一化统计量），不含策略。
+- **怎么用**：训练时加 `--wm_init <文件>`。世界模型从这个文件起步，训练中继续更新；策略仍然从头训。
+- **怎么自己训一个**：任何一次 SuperMimic 训练保存的 checkpoint 都带世界模型，可以直接用于 `--wm_init`。上表两个文件的复现命令见“快速开始”。
+- **使用条件**：世界模型与机器人绑定。机器人的关节数、电机参数、动作缩放、控制周期必须与训练它时一致，换一种机器人需要重新训练。
+- **不能冻结**：冻结世界模型后训练出的策略会利用它的误差（动作跟踪上得分只有 0.58～0.62，约一半动作失败）。预训练世界模型是训练的起点，不是可以单独使用的仿真器。
+
+### 结果：官方动作跟踪任务的移植
+
+G1 跟踪 40 段 LAFAN1 动作，20000 次更新，一张 4090，单个随机种子。跟踪得分为整段动作的奖励除以满分。
+
+| 物理后端 | 跟踪得分 | 完成的动作 | wall clock |
 |---|---|---|---|
-| 自带 PPO | 300～400 次迭代之间 | 2950 万～3930 万 | 3.8～5.0 min |
-| SuperMimic，世界模型从头训 | 750～1000 次更新之间 | 770 万～1030 万 | 5.9～7.2 min（其中约 2 min 为启动时的编译） |
+| Newton | 0.868 | 40 / 40 | 2.35 小时 |
+| PhysX | 0.872 | 40 / 40 | 2.85 小时 |
 
-- **仿真步数**：SuperMimic 达标所需的仿真步数约为 PPO 的四分之一到三分之一。
-- **wall clock**：世界模型从头训时不比 PPO 快。29 关节 G1 上，使用已有的世界模型把达标所需的更新次数减少约一半。
-- **收敛后的精度**：两种方法相同，平均速度口径的线速度误差都约为 0.04 m/s。
-- **对比的不对等之处**：PPO 训练时带自带任务的随机推力和观测噪声，SuperMimic 训练时不带推力，评测时两者都不带。
+### 结果：平地行走与自带 PPO 的对比
+
+任务为 Isaac Lab 自带的 `Isaac-Velocity-Flat-G1`（37 关节 G1），Newton，一张 4090，4096 个环境，自带 PPO 和世界模型从头训各 3 个随机种子；使用预训练世界模型的共 4 次训练，其中 3 次的世界模型来自“后退行走”任务，1 次来自前进行走任务本身，两种来源的结果相同。两种方法用同一个评测脚本：每个环境拿一条固定指令走 10 秒，统计不摔的比例和速度误差。达标指不摔比例 ≥ 0.99、线速度误差 ≤ 0.08 m/s、转向误差 ≤ 0.10 rad/s（误差按 10 秒内的平均速度计算），且下一次评测仍然达标。
+
+| 做法 | 达标时的训练量 | 达标时的仿真步数 | 达标时的 wall clock |
+|---|---|---|---|
+| 自带 PPO | 400～550 次迭代 | 3930 万～5410 万 | 5.0～6.8 min |
+| SuperMimic，世界模型从头训 | 1000～1375 次更新 | 1030 万～1410 万 | 7.2～9.1 min |
+| SuperMimic，使用预训练世界模型 | 375～500 次更新 | 390 万～510 万 | 3.8～4.5 min |
+
+- **使用预训练世界模型时**，达标所需的仿真步数约为 PPO 的十分之一，wall clock 也更短。SuperMimic 的 wall clock 里包含启动时约 2 分钟的编译。
+- **世界模型从头训时**，仿真步数约为 PPO 的四分之一，但 wall clock 比 PPO 长。
+- **收敛后的精度**两种方法相同：平均速度口径的线速度误差为 0.04～0.06 m/s。
+- **对比的不对等之处**：PPO 训练时带自带任务的随机推力和观测噪声，SuperMimic 训练时不带推力；评测时两者都不带。评测间隔为 PPO 每 50 次迭代、SuperMimic 每 125 次更新（种子 1 的从头训为每 250 次）。
+
+29 关节 G1 上的行走任务（Newton，一张 4090，单个随机种子，评测同上）：
+
+| 世界模型 | 训练量 | 仿真步数 | 10 秒不摔比例 | 线速度误差 | 转向误差 |
+|---|---|---|---|---|---|
+| 从头训 | 1000 次更新 | 1030 万 | 1.00 | 0.052 m/s | 0.090 rad/s |
+| 预训练（动作跟踪） | 500 次更新 | 510 万 | 1.00 | 0.057 m/s | 0.063 rad/s |
+| 预训练（动作跟踪） | 5000 次更新 | 5120 万 | 1.00 | 0.018 m/s | 0.041 rad/s |
 
 ## 容器镜像
 
@@ -193,7 +235,8 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 - SuperMimic 的世界模型不能冻结后单独当作仿真器使用：冻结后训练出的策略会利用世界模型的误差，训练中必须继续更新。
 - SuperMimic 的策略输入为机器人的真实状态（含机体线速度和高度），尚未验证只用机载传感器量的配置。
 - SuperMimic 的奖励必须能由机器人状态算出；外力（如随机推力）不在世界模型的输入里，训练时需要关闭。
-- SuperMimic 部分未在昇腾 NPU 上验证，本文各表均为单个随机种子。
+- SuperMimic 部分未在昇腾 NPU 上验证；除与 PPO 的对比为 3 个随机种子外，其余各表为单个随机种子。
+- SuperMimic 没有比较步态质量，也没有做带推力的评测。
 
 ## 快速开始
 
@@ -224,4 +267,17 @@ CUDA_VISIBLE_DEVICES=0 bash remote_env/serve_persist.sh
 export ENV_TOKEN=<令牌>
 ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Velocity-Flat-G1 \
   --target <NVIDIA 机器地址>:18990 --device npu:0 --agent rsl_rl_sac_cfg_entry_point --mode overlap --iters 600
+```
+
+SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡，另需 `pip install tensordict tyro mujoco`）：
+
+```bash
+# 1. 预训练世界模型: 在“后退行走”上训练, 得到 runs/pre/ckpt_005000.pt (已提供, 可跳过)
+python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/pre --vx=-1.0,0.0 --max_updates 5000
+
+# 2. 用它训练前进行走; 不加 --wm_init 则世界模型从头训
+python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --wm_init runs/pre/ckpt_005000.pt --max_updates 2500
+
+# 3. 评测; PPO 的 checkpoint 用 --kind ppo --run logs/rsl_rl/g1_flat/<运行目录>
+python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
 ```

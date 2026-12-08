@@ -34,15 +34,15 @@ are the official files. Only the task layer is replaced.
 | `stock_g1/` | The same path on Isaac Lab's stock `Isaac-Velocity-Flat-G1` task (37-DoF G1, Newton), with the simulator side untouched. Forward kinematics come from the MuJoCo model inside the Newton solver, so no extra robot file is needed. `eval_stock.py` evaluates SuperMimic and rsl-rl PPO checkpoints with one protocol. |
 
 Because the robot side of `flat_env.py` is the one of the official port, a world model trained on motion tracking
-loads directly and can be used as the starting point of the walking task (`--wm_init`).
+loads directly and can be used as the starting point of the walking task (see Pretrained world models).
 
 ## Results
 
 Evaluation: every env gets one constant command for 10 s (forward 0–1 m/s, lateral ±0.5 m/s, yaw ±1 rad/s, 10% of
 the envs standing), nominal physics, deterministic policy. Errors are means over the steps after a 1 s settling time.
-One RTX 4090, 4096 training envs, Newton. One seed per row.
+One RTX 4090, 4096 training envs, Newton.
 
-29-DoF G1 (`train_flat.py`, `isaaclab` reward set):
+29-DoF G1 (`train_flat.py`, `isaaclab` reward set), one seed per row:
 
 | World model | Updates | Simulator steps | No fall | Planar velocity error | Yaw-rate error |
 |---|---|---|---|---|---|
@@ -51,20 +51,39 @@ One RTX 4090, 4096 training envs, Newton. One seed per row.
 | from a motion-tracking run, not frozen | 500 | 5.1 M | 1.00 | 0.057 m/s | 0.063 rad/s |
 | from a motion-tracking run, not frozen | 5000 | 51.2 M | 1.00 | 0.018 m/s | 0.041 rad/s |
 
-Stock `Isaac-Velocity-Flat-G1` (`stock_g1/`), SuperMimic from scratch against the stock PPO configuration, same
-evaluation. "Reached" means no fall ≥ 0.99, planar error of the episode-mean velocity ≤ 0.08 m/s and yaw-rate error
-≤ 0.10 rad/s:
+Stock `Isaac-Velocity-Flat-G1` (`stock_g1/`) against the stock PPO configuration, same evaluation, 3 seeds per row.
+"Reached" means no fall ≥ 0.99, planar error of the episode-mean velocity ≤ 0.08 m/s and yaw-rate error ≤ 0.10 rad/s,
+at an evaluation whose successor also meets them. The pretrained row has 4 runs: 3 start from a world model trained
+on backward walking, 1 from a world model trained on the forward task itself; the two sources give the same result.
 
 | Method | Reached at | Simulator steps | Wall clock |
 |---|---|---|---|
-| stock PPO | between 300 and 400 iterations | 29.5–39.3 M | 3.8–5.0 min |
-| SuperMimic from scratch | between 750 and 1000 updates | 7.7–10.3 M | 5.9–7.2 min, of which about 2 min is `torch.compile` |
+| stock PPO | 400–550 iterations | 39.3–54.1 M | 5.0–6.8 min |
+| SuperMimic, world model from scratch | 1000–1375 updates | 10.3–14.1 M | 7.2–9.1 min |
+| SuperMimic, pretrained world model | 375–500 updates | 3.9–5.1 M | 3.8–4.5 min |
 
-After convergence the two reach the same accuracy (episode-mean planar error 0.04 m/s for both).
+The SuperMimic wall clock includes about 2 min of `torch.compile` on the first run of a configuration. After
+convergence the methods reach the same accuracy (episode-mean planar error 0.04–0.06 m/s).
 
-Limits of these numbers: one seed each; PPO trains with the stock random pushes and observation noise, SuperMimic
-without pushes, and the evaluation has neither; gait quality is not compared; the policy reads the true state
-(root height and linear velocity included), which a real robot does not provide.
+Limits of these numbers: PPO trains with the stock random pushes and observation noise, SuperMimic without pushes,
+and the evaluation has neither; evaluations are 50 PPO iterations or 125 SuperMimic updates apart; gait quality is not
+compared; the policy reads the true state (root height and linear velocity included), which a real robot does not
+provide.
+
+## Pretrained world models
+
+A world model describes one robot, not one task: trained on one task, it is a better starting point for another task
+on the same robot than a random one. Two are provided as files that hold only the world model (weights and input
+normalization), no policy:
+
+| File | Robot | Trained on | Verified on |
+|---|---|---|---|
+| `supermimic_wm_g1_29dof_tracking.pt` | 29-DoF G1 of the official port | motion tracking, 40 LAFAN1 clips, 20000 updates (2.35 h) | forward walking (`train_flat.py`) |
+| `supermimic_wm_g1_37dof_backward.pt` | 37-DoF G1 of `Isaac-Velocity-Flat-G1` | backward walking (`--vx=-1.0,0.0`), 5000 updates (28 min) | forward walking (`stock_g1/train_stock.py`) |
+
+Pass a file with `--wm_init`. The world model keeps training; the policy starts from scratch. Any checkpoint written
+by a SuperMimic run also works as `--wm_init`. A world model only fits the robot it was trained on (joints, actuator
+gains, action scale, control period).
 
 ## Known limits of the method
 
