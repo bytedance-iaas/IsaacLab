@@ -87,7 +87,7 @@ v2 使用上游 Isaac Lab 3.0 的命令行：
 
 ## 四、常用命令
 
-以下命令均在已激活虚拟环境的 `/workspace/isaaclab` 目录下执行。
+除另有说明外，以下命令均在已激活虚拟环境的 `/workspace/isaaclab` 目录下执行。
 
 ### 单卡训练
 
@@ -141,13 +141,23 @@ kubectl port-forward pod/<pod名> 8080:8080
 
 ### 回放、录制视频与导出模型
 
+回放并导出模型：
+
 ```bash
-python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-Velocity-Flat-G1 --num_envs 32 --video --video_length 400 --checkpoint <训练目录>/model_1499.pt
+python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-Velocity-Flat-G1 --num_envs 32 --checkpoint <训练目录>/model_1499.pt
+```
+
+要同时录制视频，入口必须换成 `./isaaclab.sh -p`，不能用 `python`：
+
+```bash
+./isaaclab.sh -p scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-Velocity-Flat-G1 --num_envs 32 --video --video_length 400 --checkpoint <训练目录>/model_1499.pt
 ```
 
 `--agent` 须与训练时一致。导出的 `policy.onnx` 与 `policy.pt` 位于 checkpoint 同级的 `exported/` 目录，视频位于训练目录的 `videos/play/` 下。
 
 带 `--video` 时录完一段视频即自动退出；不带 `--video` 时回放会一直运行，需手动终止。`--video` 依赖 MoviePy 与 imageio-ffmpeg，v2 镜像已包含；在自行安装的环境中缺少时会直接报错，可用 `pip install moviepy==1.0.3 imageio-ffmpeg==0.6.0` 补装。
+
+录制为什么要换入口：`--video` 需要启动 Kit 来渲染画面，而激活虚拟环境后直接用 `python` 运行时 Isaac Sim 不在 `PYTHONPATH` 上，会报 `Isaac Sim is not installed or not found on PYTHONPATH` 后退出；`./isaaclab.sh` 会先加载 Isaac Sim 的环境变量再执行。纯训练与不带 `--video` 的回放不受影响，G1 平地走 Newton/MJWarp，用不到 Kit。该脚本启动时会提示自己将在 Isaac Lab 3.1 移除，届时此处改用 `uv run isaaclab`。
 
 ### 纯昇腾 NPU 训练
 
@@ -209,7 +219,7 @@ python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-
 回放时任务名换成对应的 `-Play-v0` 版本：
 
 ```bash
-python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<训练目录名>/model_1499.pt
+./isaaclab.sh -p scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<训练目录名>/model_1499.pt
 ```
 
 - **训练目录**：reach 在 `logs/rsl_rl/reach/`；lift 与抓放共用同一套训练配置，都在 `logs/rsl_rl/lift/`。
