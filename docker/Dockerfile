@@ -37,10 +37,10 @@ USER root
 ARG NO_MIRROR
 ENV NO_MIRROR=${NO_MIRROR}
 
-# Base image is Ubuntu 22.04 (jammy) through Isaac Sim 6.2. Both source layouts are handled
-# because the format changed in 24.04: deb822 (.sources) from 24.04 on, the one-line
-# sources.list before it. Whichever this image happens to carry gets rewritten; the other
-# branch is a no-op.
+# Isaac Sim 6.2 moved its base to Ubuntu 24.04 (noble); v1's was 22.04 (jammy). Both source
+# layouts are handled because the format changed in 24.04: deb822 (.sources) from 24.04 on, the
+# one-line sources.list before it. Whichever this image happens to carry gets rewritten; the
+# other branch is a no-op.
 RUN if [ "$NO_MIRROR" != "1" ]; then \
         if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
             sed -i \
@@ -82,19 +82,24 @@ RUN mkdir -p /root/.config/pip && \
         "${PIP_INDEX_URL}" "${PIP_TRUSTED_HOST}" > /root/.config/pip/pip.conf
 
 # tini becomes PID 1 (see ENTRYPOINT at the end of this file). curl and gnupg are needed to
-# add the repository below.
+# add the repository below. patch is what sac_port/apply.sh runs; the base image gets it only
+# as a transitive dependency of build-essential, so name it here rather than rely on that.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        tini curl gnupg ca-certificates && \
+        tini curl gnupg ca-certificates patch && \
     apt -y autoremove && apt clean autoclean && \
     rm -rf /var/lib/apt/lists/*
 
 # oniond (onion-ai-data), the Volcengine data acceleration daemon, from the internal
 # extra-tools repository. That repository resolves only on the Volcengine network, so this is
 # gated the same way as the mirrors -- a NO_MIRROR=1 build simply omits oniond.
+#
+# The suite comes from the image's own codename rather than a literal: v1 pinned `jammy`, which
+# this image is not. extra-tools carries onion-ai-data for both jammy and noble.
 RUN if [ "$NO_MIRROR" != "1" ]; then \
+        . /etc/os-release && \
         curl -fsSL https://mirrors.ivolces.com/extra-tools/ubuntu/GPG-KEY-system \
             | gpg --dearmor -o /etc/apt/trusted.gpg.d/volc-extra-tools.gpg && \
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/trusted.gpg.d/volc-extra-tools.gpg] http://mirrors.ivolces.com/extra-tools/ubuntu jammy main" \
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/trusted.gpg.d/volc-extra-tools.gpg] http://mirrors.ivolces.com/extra-tools/ubuntu ${VERSION_CODENAME} main" \
             > /etc/apt/sources.list.d/volctools.list && \
         apt-get update && apt-get install -y onion-ai-data && \
         apt clean autoclean && rm -rf /var/lib/apt/lists/*; \
