@@ -1,0 +1,64 @@
+# nvcr.io/nvidia/isaac-lab:3.0.0, re-layered for the Volcengine pipeline.
+#
+# The pipeline's push step cannot handle a layer above 8 GiB; the official image stores all of /isaac-sim in one
+# 9.8 GiB layer. The content here is unchanged: the rest of the file system goes into one layer and /isaac-sim is
+# spread over eight, each well below the limit. The image config is re-declared as in the official image.
+FROM nvcr.io/nvidia/isaac-lab:3.0.0 AS src
+
+FROM src AS rest
+USER root
+RUN rm -rf /isaac-sim
+
+FROM src AS split
+USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# Units: entries of /isaac-sim, descending into any directory above 4 GiB. Each unit goes to the currently smallest
+# of eight buckets (largest first). The build fails if a bucket ends above 9 GiB uncompressed.
+RUN set -eu; cd /isaac-sim; LIM=$((4*1024*1024)); : > /tmp/units; \
+    expand() { local p s; for p in "$1"/* "$1"/.[!.]*; do \
+        { [ -e "$p" ] || [ -L "$p" ]; } || continue; \
+        s=$(du -sk "$p" | cut -f1); \
+        if [ -d "$p" ] && [ ! -L "$p" ] && [ "$s" -gt "$LIM" ]; then expand "$p"; else printf '%s\t%s\n' "$s" "$p" >> /tmp/units; fi; \
+    done; }; \
+    expand .; \
+    sort -rn /tmp/units | awk -F'\t' '{k=0; for(i=1;i<8;i++) if(b[i]<b[k]) k=i; b[k]+=$1; print k "\t" $2} \
+        END {for(i=0;i<8;i++){printf "bucket %d: %.2f GiB\n", i, b[i]/1048576 > "/dev/stderr"; if(b[i]>9*1048576) exit 1}}' > /tmp/plan; \
+    while IFS=$'\t' read -r k p; do mkdir -p "/split/b$k/$(dirname "$p")"; mv "$p" "/split/b$k/$p"; done < /tmp/plan; \
+    for i in 0 1 2 3 4 5 6 7; do mkdir -p /split/b$i; done; \
+    left=$(find /isaac-sim -mindepth 1 -not -type d | wc -l); echo "files left behind: $left"; [ "$left" -eq 0 ]
+
+FROM scratch
+COPY --from=rest / /
+COPY --from=split /split/b0/ /isaac-sim/
+COPY --from=split /split/b1/ /isaac-sim/
+COPY --from=split /split/b2/ /isaac-sim/
+COPY --from=split /split/b3/ /isaac-sim/
+COPY --from=split /split/b4/ /isaac-sim/
+COPY --from=split /split/b5/ /isaac-sim/
+COPY --from=split /split/b6/ /isaac-sim/
+COPY --from=split /split/b7/ /isaac-sim/
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=all \
+    MUJOCO_GL=disable \
+    VK_DRIVER_FILES=/etc/vulkan/icd.d/nvidia_icd.json \
+    MIN_DRIVER_VERSION=570.169 \
+    HUB__CACHE__PATH=/var/cache/hub \
+    HUB__ARGS__DETECT_ONLY=false \
+    OMNICLIENT_HUB_EXE=/usr/local/bin/hub \
+    ISAACSIM_VERSION=latest-release-6-2@sha256:a025b65a7442d56806a1cc3f5eed081caf736c24b72d62dccf68ef66945d8690 \
+    ISAACSIM_ROOT_PATH=/isaac-sim \
+    ISAACLAB_PATH=/workspace/isaaclab \
+    DOCKER_USER_HOME=/root \
+    HOME=/root \
+    LANG=C.UTF-8 \
+    DEBIAN_FRONTEND=noninteractive \
+    VIRTUAL_ENV=/opt/isaaclab-venv \
+    UV_PROJECT_ENVIRONMENT=/opt/isaaclab-venv \
+    UV_PYTHON=/opt/isaaclab-venv/bin/python \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_HTTP_RETRIES=12
+USER isaaclab
+WORKDIR /workspace/isaaclab
+ENTRYPOINT ["/isaac-sim/runheadless.sh"]
