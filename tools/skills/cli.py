@@ -26,6 +26,9 @@ CLAUDE_SKILLS_ROOT = REPO_ROOT / ".claude" / "skills"
 NATIVE_SKILLS_ROOTS = (AGENT_SKILLS_ROOT, CLAUDE_SKILLS_ROOT)
 
 AUDIENCES = {"developer", "user"}
+# Third-party skills copied unchanged from their upstream (see each folder's SOURCE.txt). They keep their own
+# format, so only their names and discovery aliases are checked here, not their contents.
+VENDORED_DIRS = {"isaacsim"}
 STATUSES = {"experimental", "stable", "deprecated"}
 REQUIRED_SECTIONS = {"When To Use", "Workflow", "Validation", "Maintenance", "References"}
 
@@ -326,6 +329,9 @@ def validate_native_discovery(skills: list[Skill], native_roots: tuple[Path, ...
     errors: list[str] = []
     expected: dict[str, Path] = {}
     for skill in skills:
+        if skill.root.parent.name in VENDORED_DIRS:  # their frontmatter may use YAML this parser does not read
+            expected[skill.root.name] = skill.root.resolve()
+            continue
         metadata, _, frontmatter_error = _parse_frontmatter(skill.path.read_text(encoding="utf-8"))
         name = metadata.get("name")
         if frontmatter_error is None and isinstance(name, str):
@@ -394,6 +400,8 @@ def validate_all(root: Path = SKILLS_ROOT) -> list[str]:
                 )
             else:
                 names[name] = skill.path
+        if skill.path.relative_to(root).parts[0] in VENDORED_DIRS:
+            continue
         bodies.append((skill, body))
         errors.extend(skill.validate())
 

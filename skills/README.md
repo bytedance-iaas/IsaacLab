@@ -29,6 +29,11 @@ User skills:
 - `user/prepare-assets-for-newton/`: prepare assets for Newton and migrate PhysX-authored assets without losing their physical contract.
 - `user/isaaclab-transferring-policies-sim-to-sim/`: validate bidirectional PhysX/Newton policy transfer and diagnose transfer gaps.
 - `user/setup-troubleshooting/`: route installation, verification, and setup issues to official docs and canonical commands.
+- `user/check-hard-cases/`: check a hand-built scene over the whole stated range (loose fits, stillness after resets, force calibration, success terms) before the hand-off; PhysX-measured, with calibration and success-audit scripts.
+
+Isaac Sim skills:
+
+- `isaacsim/`: the Isaac Sim official agent skills, copied unchanged (source, commit and license in `isaacsim/SOURCE.txt` and `isaacsim/LICENSE`; index in `isaacsim/SKILLS.md`). `tools/skills/cli.py` checks only their names and aliases, not their format.
 
 Planned user skills:
 

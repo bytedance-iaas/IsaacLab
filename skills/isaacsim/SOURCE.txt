@@ -1,0 +1,3 @@
+Isaac Sim official agent skills.
+Source: https://github.com/isaac-sim/IsaacSim (skills/ folder), commit 9160c0e, 2026-11-16.
+Copied unchanged. Scripts inside were not reviewed one by one: read a script before running it.
