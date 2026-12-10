@@ -7,23 +7,24 @@
 #
 #     docker build -f docker/Dockerfile -t <name>:<tag> .
 #
-# BASE_IMAGE defaults to NVIDIA's published Isaac Lab v3.0.0 image, the v3.0.0 counterpart of v1's
-# `physicalai/isaaclab:2.3.2`. It carries Isaac Sim 6.2 and the `uv.lock` dependency set in
-# /opt/isaaclab-venv, and it is the build result of upstream's `docker/Dockerfile.base`, so this file
-# needs nothing built first. It pulls anonymously from nvcr.io; mirror it into the deployment registry
-# and override BASE_IMAGE if the pipeline should not reach out to nvcr.io:
+# BASE_IMAGE defaults to the copy of NVIDIA's published Isaac Lab v3.0.0 image (nvcr.io/nvidia/isaac-lab:3.0.0)
+# in the Volcengine registry, the v3.0.0 counterpart of v1's `physicalai/isaaclab:2.3.2`. It carries Isaac Sim 6.2
+# and the `uv.lock` dependency set in /opt/isaaclab-venv, so this file needs nothing built first.
 #
-#     docker pull nvcr.io/nvidia/isaac-lab:3.0.0
-#     docker tag  nvcr.io/nvidia/isaac-lab:3.0.0 <registry>/physicalai/isaac-lab-base:3.0.0
-#     docker push <registry>/physicalai/isaac-lab-base:3.0.0
+# The copy has the same content and image config as the official image; only the layering differs. The official
+# image keeps all of /isaac-sim in one 9.8 GiB layer, and the pipeline's push step cannot handle a layer above
+# 8 GiB, so any image built on it fails to push there. `docker/relayer_base_image.py` produced the copy: it splits
+# that one layer into eight, verifies every file against the original, and pushes the result. Rerun it when the
+# base version changes.
 #
-# Building the base locally instead of pulling it gives the same image:
+# The copy is in a private repository. Outside the pipeline, log in to the registry first, or build on the
+# official image, which pulls anonymously (a local `docker push` has no layer size limit):
 #
-#     docker compose --env-file docker/.env.base -f docker/docker-compose.yaml --profile base build
+#     docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t <name>:<tag> .
 #
 # `docker/Dockerfile.v2` is the same image without the Volcengine parts; see it and `RELEASE_NOTE_v2.md`
 # for the two torch variants. Keep the two files in step.
-ARG BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0
+ARG BASE_IMAGE=iaas-us-cn-beijing.cr.volces.com/physicalai/isaac-lab-base:3.0.0
 FROM ${BASE_IMAGE}
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
