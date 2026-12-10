@@ -375,8 +375,8 @@ python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
 SO-ARM101 抓放（一张 NVIDIA 显卡，PhysX）：
 
 ```bash
-# 训练; 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
-python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
+# 训练(PhysX 任务需要 Isaac Sim, 入口用 ./isaaclab.sh -p); 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
+./isaaclab.sh -p scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
 # 回放并录制视频, 同时导出 policy.onnx / policy.pt 到 checkpoint 同级的 exported/ 目录
 ./isaaclab.sh -p scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 \
   --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<运行目录>/model_1499.pt
