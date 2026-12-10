@@ -162,7 +162,7 @@ T=$(SHARD_CPUS=8-31,40-127 TASK=Isaac-Velocity-Flat-G1 bash remote_env/serve_sha
 ASCEND_RT_VISIBLE_DEVICES=0 taskset -c 0-7,128-135 python remote_env/train_remote.py --task Isaac-Velocity-Flat-G1 --target $T --device npu:0 --agent rsl_rl_cfg_entry_point --iters 1500
 ```
 
-`SHARD_CPUS` 与 `taskset` 的核号需按实际机器的 CPU 拓扑调整，使仿真进程与学习进程不共用物理核。
+`SHARD_CPUS` 与 `taskset` 的核号需按实际机器的 CPU 拓扑调整，使仿真进程与学习进程不共用物理核。昇腾服务器上的仿真进程和学习端都要装通信库：`pip install remote_env/wheels/heteropulse-*.whl`（镜像内已预装）。
 
 ### 异构训练
 
@@ -189,8 +189,13 @@ ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Veloc
 | `--mode` | `serial`（默认，采集与更新交替）或 `overlap`（异构重叠，采集与更新同时进行；不支持 FlashSAC） |
 | `--npu_hf32` | NPU 降精度矩阵乘法，默认开启 |
 | `--resume` | 从 checkpoint 续训，仅 PPO |
+| `--streams` | 每个仿真服务额外的并行 TCP 连接数，大帧分片并行传输；默认 0，只用一条连接 |
 
-异构形态为明文传输，两侧应位于同一受信内网。
+两端通过 HeteroPulse 以明文 TCP 传输，令牌只能挡住不知道令牌的客户端，两侧应位于同一受信内网。学习端在镜像之外（如昇腾主机）时先执行 `pip install remote_env/wheels/heteropulse-*.whl`。不起训练也能检查连通性和每步往返时延：
+
+```bash
+ENV_TOKEN=<令牌> python remote_env/ping.py --target <仿真端地址>:18990 --steps 200
+```
 
 ### SO-ARM101 机械臂
 

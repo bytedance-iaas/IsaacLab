@@ -1,122 +1,117 @@
-"""Isaac Lab 3.0 gRPC env server: reuses the stock train entrypoint to launch the sim and build the env,
-then swaps the rsl_rl runners for an env-only stub whose learn() is a serving loop (all sim calls on the main
-thread). The server is algorithm-agnostic: the same process serves PPO and SAC learners."""
+"""Isaac Lab 3.0 env server over HeteroPulse: reuses the stock train entrypoint to launch the sim and build the env,
+then swaps the rsl_rl runners for an env-only stub whose learn() serves the env as a resident HeteroPulse session
+(all sim calls on the main thread). The server is algorithm-agnostic: the same process serves PPO and SAC learners,
+one at a time; with ENV_PERSIST set it stays up after a learner leaves and serves the next one."""
 
 import os
-import queue
 import sys
-import threading
 import time
-from concurrent import futures
 
 import warp as wp
 
 wp.config.enable_backward = False
-import grpc
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import wire
+import protocol
+from heteropulse import server as hp_server
+from heteropulse import session
 
-PORT = int(os.environ.get("ENV_PORT", "18990"))
+PORT = int(os.environ.get("ENV_PORT", str(protocol.DEFAULT_PORT)))
+
+
+def _scalar_logs(extras):
+    out = {}
+    for k, v in (extras.get("log") or {}).items():
+        out[k] = float(v.float().mean()) if torch.is_tensor(v) else float(v)
+    return out
+
+
+class EnvHandler:
+    """Serves one Isaac Lab env to one learner at a time; every request runs on the thread that serves."""
+
+    def __init__(self, env):
+        self.env = env
+        self.nstep = 0
+        self.tbusy = 0.0
+
+    def handle(self, request):
+        op = request["op"]
+        if op == "step":
+            t0 = time.perf_counter()
+            out = self._step(request["actions"])
+            self.nstep += 1
+            self.tbusy += time.perf_counter() - t0
+            if self.nstep % 500 == 0:
+                print(f"[server] steps={self.nstep} sim/step={self.tbusy / self.nstep * 1e3:.1f}ms", flush=True)
+            return out
+        if op == "init":
+            return self._init()
+        if op == "reset":
+            obs, extras = self.env.reset()
+            return {"obs": protocol.cpu(obs), "log": _scalar_logs(extras)}
+        if op == "get_obs":
+            return {"obs": protocol.cpu(self.env.get_observations())}
+        if op == "set_episode_len":
+            self.env.episode_length_buf = request["episode_length_buf"].to(self.env.device)
+            return {}
+        raise ValueError(f"unknown op {op!r}")
+
+    def _init(self):
+        env = self.env
+        # SAC derives per-joint action scaling from these (rsl_rl SAC._compute_action_scaling)
+        robot = env.unwrapped.scene["robot"]
+        scale = 1.0
+        for term in env.unwrapped.action_manager._terms.values():
+            if isinstance(getattr(term.cfg, "scale", None), (float, int)):
+                scale = float(term.cfg.scale)
+                break
+        return {
+            "num_envs": env.num_envs,
+            "num_actions": env.num_actions,
+            "action_scale": scale,
+            "max_episode_length": int(env.max_episode_length),
+            "is_finite_horizon": bool(env.unwrapped.cfg.is_finite_horizon),
+            "robot": protocol.cpu(
+                {
+                    "soft_limits": robot.data.soft_joint_pos_limits[0].float(),
+                    "default_pos": robot.data.default_joint_pos[0].float(),
+                }
+            ),
+        }
+
+    def _step(self, actions):
+        env = self.env
+        obs, rew, dones, extras = env.step(actions.to(env.device))
+        out = {"obs": obs, "rew": rew, "dones": dones, "log": _scalar_logs(extras)}
+        if "time_outs" in extras:
+            out["time_outs"] = extras["time_outs"]
+        if env.unwrapped.cfg.compute_final_obs:
+            idx = extras["time_outs"].nonzero().squeeze(-1)
+            out["final_idx"] = idx
+            if "time_outs_obs" in extras:
+                out["final"] = {k: v[idx] for k, v in extras["time_outs_obs"].items()}
+        return protocol.cpu(out)
+
+    def close(self):
+        pass
 
 
 def serve(self, *a, **k):
     env = self.env
-    N = env.num_envs
     token = os.environ["ENV_TOKEN"]
-
-    def obs_tensors(obs):
-        return {f"obs/{k}": v for k, v in obs.items()}
-
-    def scalar_logs(extras):
-        out = {}
-        for k, v in (extras.get("log") or {}).items():
-            out[k] = float(v.float().mean()) if torch.is_tensor(v) else float(v)
-        return out
-
-    def handle(method, req):
-        ts, meta = wire.unpack(req)
-        if method == "Init":
-            # SAC derives per-joint action scaling from these (rsl_rl SAC._compute_action_scaling)
-            robot = env.unwrapped.scene["robot"]
-            scale = 1.0
-            for term in env.unwrapped.action_manager._terms.values():
-                if isinstance(getattr(term.cfg, "scale", None), (float, int)):
-                    scale = float(term.cfg.scale)
-                    break
-            robot_t = {
-                "robot/soft_limits": robot.data.soft_joint_pos_limits[0].float().cpu(),
-                "robot/default_pos": robot.data.default_joint_pos[0].float().cpu(),
-            }
-            return wire.pack(
-                robot_t,
-                {
-                    "num_envs": N,
-                    "num_actions": env.num_actions,
-                    "action_scale": scale,
-                    "max_episode_length": int(env.max_episode_length),
-                    "is_finite_horizon": bool(env.unwrapped.cfg.is_finite_horizon),
-                },
-            )
-        if method == "Reset":
-            obs, extras = env.reset()
-            return wire.pack(obs_tensors(obs), {"log": scalar_logs(extras)})
-        if method == "GetObs":
-            return wire.pack(obs_tensors(env.get_observations()))
-        if method == "Step":
-            obs, rew, dones, extras = env.step(ts["actions"].to(env.device))
-            out = obs_tensors(obs)
-            out["rew"], out["dones"] = rew, dones
-            if "time_outs" in extras:
-                out["time_outs"] = extras["time_outs"]
-            if env.unwrapped.cfg.compute_final_obs:
-                out["final_idx"] = extras["time_outs"].nonzero().squeeze(-1)
-                if "time_outs_obs" in extras:
-                    for k, v in extras["time_outs_obs"].items():
-                        out[f"final/{k}"] = v[out["final_idx"]]
-            return wire.pack(out, {"log": scalar_logs(extras)})
-        if method == "SetEpisodeLen":
-            env.episode_length_buf = ts["episode_length_buf"].to(env.device)
-            return wire.pack()
-        if method == "Close":
-            if not os.environ.get("ENV_PERSIST"):
-                stop.set()
-            return wire.pack()
-        raise ValueError(method)
-
-    work = queue.Queue()
-    stop = threading.Event()
-
-    def dispatch(method, req):
-        fut = futures.Future()
-        work.put((method, req, fut))
-        return fut.result()
-
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=4), options=wire.CHANNEL_OPTIONS)
-    server.add_generic_rpc_handlers((wire.make_server_handler(dispatch, token),))
-    server.add_insecure_port(f"0.0.0.0:{PORT}")
-    server.start()
-    print(f"[server] env ready num_envs={N} listening on :{PORT}", flush=True)
-    nstep = 0
-    tbusy = 0.0
-    while not stop.is_set():
-        try:
-            method, req, fut = work.get(timeout=1.0)
-        except queue.Empty:
-            continue
-        t0 = time.time()
-        try:
-            fut.set_result(handle(method, req))
-        except Exception as e:
-            fut.set_exception(e)
-            print(f"[server] {method} failed: {e!r}", flush=True)
-        if method == "Step":
-            nstep += 1
-            tbusy += time.time() - t0
-            if nstep % 500 == 0:
-                print(f"[server] steps={nstep} sim/step={tbusy / nstep * 1e3:.1f}ms", flush=True)
-    server.stop(2)
+    hp_server.configure_logging()
+    session.serve_resident(
+        "0.0.0.0",
+        PORT,
+        EnvHandler(env),
+        protocol.APP,
+        token=token,
+        persist=bool(os.environ.get("ENV_PERSIST")),
+        device=str(env.device),
+        quickack=True,
+        on_ready=lambda port: print(f"[server] env ready num_envs={env.num_envs} listening on :{port}", flush=True),
+    )
     raise SystemExit(0)
 
 
