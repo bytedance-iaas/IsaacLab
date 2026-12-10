@@ -268,7 +268,7 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 | 文件 | 基础镜像 | 适用 |
 |---|---|---|
-| `docker/Dockerfile` | `BASE_IMAGE` 默认 `nvcr.io/nvidia/isaac-lab:3.0.0`，可匿名拉取 | 流水线与大多数场景，不传任何 build-arg 即可构建 |
+| `docker/Dockerfile` | `BASE_IMAGE` 默认为火山镜像仓库中的 `physicalai/isaac-lab-base:3.0.0`，即重新分层后的 `nvcr.io/nvidia/isaac-lab:3.0.0` | 流水线与大多数场景，不传任何 build-arg 即可构建 |
 | `docker/Dockerfile.v2` | `BASE_IMAGE` 没有默认值，必须指向自建的 `isaac-lab-base` | 需要自行构建基础镜像时 |
 
 只有 `docker/Dockerfile` 会换内网的 apt / PyPI 源、设 `HF_ENDPOINT` 并装 oniond，这些可用 `--build-arg NO_MIRROR=1` 一次关掉；`Dockerfile.v2` 不做这些。
@@ -282,11 +282,17 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 驱动上会报驱动过旧、CUDA 不可用，所以旧驱动的节点必须用 `cu128` 变体。
 
-从官方基础镜像构建（单步）：
+从现成的基础镜像构建（单步），默认的基础镜像可匿名拉取：
 
 ```bash
 docker build -f docker/Dockerfile -t isaaclab:release-v2-cu130 .
 docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:release-v2-cu128 .
+```
+
+也可以改用官方镜像，结果相同：
+
+```bash
+docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:release-v2-cu130 .
 ```
 
 自行构建基础镜像（两步）：
@@ -302,9 +308,9 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 
 基础镜像的构建要下载约一千个 Python 包。直连 PyPI 很慢时，可以把 `uv.lock` 中的 `https://files.pythonhosted.org/` 整体替换为镜像站的对应地址（包的版本和校验值不变）。
 
-**但这个替换只覆盖 PyPI。** `uv.lock` 里还有两个按 `git = "https://github.com/..."` 锁定的依赖（`isaac-sim/rl_games` 与 `ARISE-Initiative/robomimic`），它们走 git 传输，不受上述替换影响。在对 GitHub 的大仓库 git 传输受限的网络里，第 1 步会在 `uv sync` 处失败（表现为 `curl 92 HTTP/2 stream was not closed cleanly`、`early EOF` 或 `fetch-pack: invalid index-pack output`），且重试和 `http.version=HTTP/1.1` 都无效。这种网络下请走上面的单步路径，直接从官方基础镜像构建。
+**但这个替换只覆盖 PyPI。** `uv.lock` 里还有两个按 `git = "https://github.com/..."` 锁定的依赖（`isaac-sim/rl_games` 与 `ARISE-Initiative/robomimic`），它们走 git 传输，不受上述替换影响。在对 GitHub 的大仓库 git 传输受限的网络里，第 1 步会在 `uv sync` 处失败（表现为 `curl 92 HTTP/2 stream was not closed cleanly`、`early EOF` 或 `fetch-pack: invalid index-pack output`），且重试和 `http.version=HTTP/1.1` 都无效。这种网络下请走上面的单步路径，从现成的基础镜像构建。
 
-另有 `docker/Dockerfile.base-mirror`：内容与 `nvcr.io/nvidia/isaac-lab:3.0.0` 完全一致，只是重新分层。官方镜像把整个 `/isaac-sim` 放在一个 9.8 GiB 的层里，超过流水线推送步骤能处理的 8 GiB 上限；这个文件把它摊到八层。只有在流水线里推送镜像时才需要它。
+流水线不能直接使用官方镜像：官方镜像把整个 `/isaac-sim` 放在一个 9.8 GiB 的层里，超过流水线推送步骤能处理的 8 GiB 上限，构建能通过但推送会失败。`physicalai/isaac-lab-base:3.0.0` 是用 `docker/relayer_base_image.py` 从官方镜像得到的：把这一层按原顺序拆成八层，逐个文件核对属性与内容后推送，其余各层与镜像配置原样保留，内容与官方镜像一致。基础镜像版本变化时重新运行该脚本即可。
 
 ## 命令行
 
