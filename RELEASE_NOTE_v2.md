@@ -86,6 +86,7 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 - **常驻服务**：仿真服务在学习端断开后不退出，免去每次几分钟的启动。
 - **安全的数据格式**：张量按 HeteroPulse 的编码传输（JSON 头加原始缓冲区），不用 pickle，对端数据不会被当作代码执行；建立会话和每条数据流时校验共享令牌（`ENV_TOKEN`）；两端的 `remote_env/protocol.py` 不一致时握手直接报错。
 - **通信库**：HeteroPulse 以 wheel 形式随仓库提供（`remote_env/wheels/`），镜像已预装；学习端在镜像之外（如昇腾主机）时执行 `pip install remote_env/wheels/heteropulse-*.whl`。`train_remote.py --streams N` 让大帧并行走 N 条额外的 TCP 连接；`remote_env/ping.py` 不起训练即可检查连通性与每步往返时延。
+- **通信层实测**（G1 平地 4096 个环境，学习端 H20，20 轮，取末 10 轮的单轮耗时，括号内为同一机器上 gRPC 版的数值）：仿真端为 4090 时 PPO 0.74 s（0.90 s）、SAC 串行 2.25 s（2.45 s）、SAC 异构重叠 1.73 s（1.89 s）；仿真端与学习端同在一台 H20 机器时 PPO 0.88 s（0.96 s）、SAC 串行 2.38 s（2.51 s）、SAC 重叠 1.69 s（1.85 s）、FlashSAC 1.37 s（1.44 s）。`ping.py` 测得跨机一步往返约 25 ms，其中仿真器 22 ms，网络与编解码 3.2 ms，每步上传 0.61 MB、下载 2.07 MB；同机时网络与编解码不到 1 ms。在这条内网上 `--streams` 取 0、2、4、8 没有差别，保持默认 0 即可。
 - PPO、SAC、FlashSAC 共用同一个仿真服务。
 
 ## 训练效果与耗时
