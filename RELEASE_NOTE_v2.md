@@ -282,6 +282,8 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 驱动上会报驱动过旧、CUDA 不可用，所以旧驱动的节点必须用 `cu128` 变体。
 
+流水线目前只有一个构建任务，不传构建参数，产出的是 `cu130` 变体。要让流水线同时产出 `cu128` 变体，需要再加一个构建任务，在构建参数中填 `--build-arg TORCH_CUDA=cu128`，并使用不同的镜像标签。
+
 从现成的基础镜像构建（单步），默认的基础镜像可匿名拉取：
 
 ```bash
@@ -375,8 +377,8 @@ python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
 SO-ARM101 抓放（一张 NVIDIA 显卡，PhysX）：
 
 ```bash
-# 训练; 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
-python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
+# 训练(PhysX 任务需要 Isaac Sim, 入口用 ./isaaclab.sh -p); 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
+./isaaclab.sh -p scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
 # 回放并录制视频, 同时导出 policy.onnx / policy.pt 到 checkpoint 同级的 exported/ 目录
 ./isaaclab.sh -p scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 \
   --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<运行目录>/model_1499.pt
