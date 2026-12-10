@@ -262,7 +262,18 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 ## 容器镜像
 
-`docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
+训练镜像在 Isaac Lab v3.0.0 的基础镜像（内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。
+
+两个 Dockerfile 做的是同一件事，差别只在基础镜像从哪来：
+
+| 文件 | 基础镜像 | 适用 |
+|---|---|---|
+| `docker/Dockerfile` | `BASE_IMAGE` 默认 `nvcr.io/nvidia/isaac-lab:3.0.0`，可匿名拉取 | 流水线与大多数场景，不传任何 build-arg 即可构建 |
+| `docker/Dockerfile.v2` | `BASE_IMAGE` 没有默认值，必须指向自建的 `isaac-lab-base` | 需要自行构建基础镜像时 |
+
+只有 `docker/Dockerfile` 会换内网的 apt / PyPI 源、设 `HF_ENDPOINT` 并装 oniond，这些可用 `--build-arg NO_MIRROR=1` 一次关掉；`Dockerfile.v2` 不做这些。
+
+按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
 
 | 变体 | 构建参数 | torch | 适用驱动 |
 |---|---|---|---|
@@ -270,6 +281,15 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 | 旧驱动 | `TORCH_CUDA=cu128` | 2.11.0+cu128 | 550 系列（535 未实测） |
 
 v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 驱动上会报驱动过旧、CUDA 不可用，所以旧驱动的节点必须用 `cu128` 变体。
+
+从官方基础镜像构建（单步）：
+
+```bash
+docker build -f docker/Dockerfile -t isaaclab:release-v2-cu130 .
+docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:release-v2-cu128 .
+```
+
+自行构建基础镜像（两步）：
 
 ```bash
 # 1. 上游的基础镜像(nvcr.io/nvidia/isaac-sim:6.2.0 + uv.lock 的依赖), 镜像名 isaac-lab-base
@@ -281,6 +301,10 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 ```
 
 基础镜像的构建要下载约一千个 Python 包。直连 PyPI 很慢时，可以把 `uv.lock` 中的 `https://files.pythonhosted.org/` 整体替换为镜像站的对应地址（包的版本和校验值不变）。
+
+**但这个替换只覆盖 PyPI。** `uv.lock` 里还有两个按 `git = "https://github.com/..."` 锁定的依赖（`isaac-sim/rl_games` 与 `ARISE-Initiative/robomimic`），它们走 git 传输，不受上述替换影响。在对 GitHub 的大仓库 git 传输受限的网络里，第 1 步会在 `uv sync` 处失败（表现为 `curl 92 HTTP/2 stream was not closed cleanly`、`early EOF` 或 `fetch-pack: invalid index-pack output`），且重试和 `http.version=HTTP/1.1` 都无效。这种网络下请走上面的单步路径，直接从官方基础镜像构建。
+
+另有 `docker/Dockerfile.base-mirror`：内容与 `nvcr.io/nvidia/isaac-lab:3.0.0` 完全一致，只是重新分层。官方镜像把整个 `/isaac-sim` 放在一个 9.8 GiB 的层里，超过流水线推送步骤能处理的 8 GiB 上限；这个文件把它摊到八层。只有在流水线里推送镜像时才需要它。
 
 ## 命令行
 
@@ -331,7 +355,8 @@ ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Veloc
 SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡）：
 
 ```bash
-# 1. 预训练世界模型: 在“后退行走”上训练, 得到 runs/pre/ckpt_005000.pt (已提供, 可跳过)
+# 1. 预训练世界模型: 在“后退行走”上训练, 得到 runs/pre/ckpt_005000.pt
+#    (下载地址待提供; 拿到现成文件后本步可跳过, 把第 2 步的 --wm_init 指向该文件)
 python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/pre --vx=-1.0,0.0 --max_updates 5000
 
 # 2. 用它训练前进行走; 不加 --wm_init 则世界模型从头训
@@ -347,6 +372,6 @@ SO-ARM101 抓放（一张 NVIDIA 显卡，PhysX）：
 # 训练; 换成 Isaac-SO-ARM101-Reach-v0 / Isaac-SO-ARM101-Lift-Cube-v0 即为另外两个任务
 python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096
 # 回放并录制视频, 同时导出 policy.onnx / policy.pt 到 checkpoint 同级的 exported/ 目录
-python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 \
+./isaaclab.sh -p scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-Play-v0 \
   --num_envs 32 --video --video_length 400 --checkpoint logs/rsl_rl/lift/<运行目录>/model_1499.pt
 ```
