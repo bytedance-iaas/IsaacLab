@@ -8,8 +8,8 @@ from rsl_rl.env import VecEnv
 
 
 class MultiRemoteVecEnv(VecEnv):
-    def __init__(self, targets: list[str], token: str, authority: str | None = None, timeout: float = 600.0):
-        self.shards = [RemoteVecEnv(t, token, authority=authority, timeout=timeout) for t in targets]
+    def __init__(self, targets: list[str], token: str, streams: int = 0, timeout: float = 600.0):
+        self.shards = [RemoteVecEnv(t, token, streams=streams, timeout=timeout) for t in targets]
         self.sizes = [s.num_envs for s in self.shards]
         self.num_envs = sum(self.sizes)
         self.num_actions = self.shards[0].num_actions

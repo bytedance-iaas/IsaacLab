@@ -4,7 +4,7 @@
 
 v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法 SuperMimic（见“SuperMimic 训练”一节），以及 SO-ARM101 机械臂任务和浏览器查看训练画面（见同名两节）。
 
-昇腾部分让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 gRPC
+昇腾部分让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 [HeteroPulse](https://github.com/bytedance-iaas/HeteroPulse)
 连接，可以分开部署：仿真可以放在 NVIDIA 显卡上，也可以用 Newton 的 CPU 后端放在昇腾服务器自己的 CPU 上。
 算法支持 PPO、SAC 和 FlashSAC，共用一个训练入口，产出的 checkpoint 与上游 rsl-rl 格式相同。已验证任务为 Unitree G1
 人形机器人速度跟踪（平地 `Isaac-Velocity-Flat-G1`、粗糙地形 `Isaac-Velocity-Rough-G1`），物理后端为 Newton / MJWarp。
@@ -12,7 +12,7 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 ## 主要功能
 
 - **纯 NPU 训练**：一台昇腾服务器即可完成训练，不需要 NVIDIA 硬件。物理仿真拆成多个 Newton CPU 进程（默认 96 个）并绑核，铺满整机 CPU；策略学习用一张 NPU。
-- **异构训练**：仿真和策略学习放在两个设备上，经 gRPC 连接。仿真留在 NVIDIA 显卡上，策略学习放到另一台机器的昇腾 NPU 上，或者另一张 NVIDIA 显卡上；学习端不需要装 Isaac Sim。两端的配合方式有两种：
+- **异构训练**：仿真和策略学习放在两个设备上，经 HeteroPulse 连接。仿真留在 NVIDIA 显卡上，策略学习放到另一台机器的昇腾 NPU 上，或者另一张 NVIDIA 显卡上；学习端不需要装 Isaac Sim。两端的配合方式有两种：
   - **串行**：先采集一轮数据，再更新策略，两端轮流等待。PPO、SAC、FlashSAC 都支持。
   - **异构重叠**（SAC 主推）：仿真端推进环境的同时，学习端做梯度更新，两端不再互相等待。SAC 的做法是把每轮的梯度更新均摊到每一步仿真里，每轮的更新次数和超参不变。支持 PPO、SAC。
   - **选 SAC 时的效果**（G1 平地，昇腾 NPU 学习 + 一张 NVIDIA 显卡仿真，内网直连）：异构重叠在 4090 上每次迭代 970 ms，只用这张 4090 训练是 2044 ms，快 2.11 倍；五种显卡上快 1.45～2.17 倍，reward 与只用显卡训练在同一水平。
@@ -31,7 +31,7 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
         │  就绪后输出仿真地址
         ▼
   ② 训练(train_remote.py --target <仿真地址> --device npu:0)
-        │  每步: 学习端发动作 ──gRPC──▶ 仿真端推进一步, 回传观测 / 奖励
+        │  每步: 学习端发动作 ──HeteroPulse──▶ 仿真端推进一步, 回传观测 / 奖励
         │  学习端用采到的数据更新策略(PPO / SAC / FlashSAC)
         ▼
   ③ 产物: logs/rsl_rl/<实验名>/<时间戳>_<run_name>/
@@ -47,7 +47,7 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 ```
 ① 纯 NVIDIA              ② 异构                              ③ 纯 NPU
 ┌────────────┐          ┌──────────┐       ┌──────────┐     ┌────────────────┐
-│ 一张 N 卡  │          │ NPU/N 卡 │ gRPC  │ N 卡     │     │ 一台昇腾服务器 │
+│ 一张 N 卡  │          │ NPU/N 卡 │  TCP  │ N 卡     │     │ 一台昇腾服务器 │
 │ 物理仿真   │          │ 策略学习 │◀─────▶│ 物理仿真 │     │ CPU 多进程仿真 │
 │ 策略学习   │          └──────────┘       └──────────┘     │ NPU 策略学习   │
 └────────────┘                                               └────────────────┘
@@ -82,9 +82,10 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 
 ## 异构训练
 
-- **环境即服务**：仿真端把 Isaac Lab 环境包成 gRPC 服务，学习端把它当成普通的本地环境使用。
+- **环境即服务**：仿真端用 HeteroPulse 的常驻会话（`serve_resident`）把 Isaac Lab 环境包成服务，学习端把它当成普通的本地环境使用。同一时刻只服务一个学习端，第二个连接会立刻被拒绝并提示是谁在用；学习端异常退出后服务端自行释放，等下一个连接。
 - **常驻服务**：仿真服务在学习端断开后不退出，免去每次几分钟的启动。
-- **安全的数据格式**：张量用 safetensors 传输，不用 pickle，对端数据不会被当作代码执行；每次调用带令牌校验。
+- **安全的数据格式**：张量按 HeteroPulse 的编码传输（JSON 头加原始缓冲区），不用 pickle，对端数据不会被当作代码执行；建立会话和每条数据流时校验共享令牌（`ENV_TOKEN`）；两端的 `remote_env/protocol.py` 不一致时握手直接报错。
+- **通信库**：HeteroPulse 以 wheel 形式随仓库提供（`remote_env/wheels/`），镜像已预装；学习端在镜像之外（如昇腾主机）时执行 `pip install remote_env/wheels/heteropulse-*.whl`。`train_remote.py --streams N` 让大帧并行走 N 条额外的 TCP 连接；`remote_env/ping.py` 不起训练即可检查连通性与每步往返时延。
 - PPO、SAC、FlashSAC 共用同一个仿真服务。
 
 ## 训练效果与耗时
@@ -260,7 +261,7 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 ## 容器镜像
 
-`docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的两类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），以及 SuperMimic 所需的 tyro。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
+`docker/Dockerfile.v2` 在 Isaac Lab v3.0.0 的基础镜像 `isaac-lab-base`（上游 `docker/Dockerfile.base` 的构建结果，内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
 
 | 变体 | 构建参数 | torch | 适用驱动 |
 |---|---|---|---|
@@ -287,12 +288,13 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 | `remote_env/serve_shards.sh` | 纯 NPU：起多个 CPU 仿真进程并绑核 |
 | `remote_env/serve_persist.sh` | 异构：起常驻仿真服务 |
 | `remote_env/train_remote.py` | 连接仿真地址训练 |
+| `remote_env/ping.py` | 检查到仿真服务的连通性与每步往返时延 |
 | `scripts/supermimic_official/train.py` | SuperMimic 动作跟踪训练（29 关节 G1） |
 | `scripts/supermimic_flat/train_flat.py` | SuperMimic 平地行走训练（29 关节 G1） |
 | `scripts/supermimic_flat/stock_g1/train_stock.py` | SuperMimic 训练自带任务 `Isaac-Velocity-Flat-G1` |
 | `scripts/supermimic_flat/stock_g1/eval_stock.py` | 用同一套评测给 SuperMimic 和 PPO 的 checkpoint 打分 |
 
-`train_remote.py` 的主要参数：`--agent` 选 PPO / SAC / FlashSAC，`--device` 选 NPU / GPU，`--mode` 选串行或异构重叠，`--npu_hf32` 开关 NPU 的降精度矩阵乘法（默认开），`--resume` 续训（仅 PPO）。所有仿真端与学习端之间的调用都要求同一个 `ENV_TOKEN`。
+`train_remote.py` 的主要参数：`--agent` 选 PPO / SAC / FlashSAC，`--device` 选 NPU / GPU，`--mode` 选串行或异构重叠，`--npu_hf32` 开关 NPU 的降精度矩阵乘法（默认开），`--resume` 续训（仅 PPO），`--streams` 指定每个仿真服务额外的并行 TCP 连接数（默认 0）。学习端连接仿真服务时要求同一个 `ENV_TOKEN`，会话建立和每条数据流都校验。
 
 ## 快速开始
 

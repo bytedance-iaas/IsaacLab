@@ -147,11 +147,16 @@ RUN PATH=${VIRTUAL_ENV}/bin:${PATH} bash ${ISAACLAB_PATH}/sac_port/apply.sh
 RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache \
         "moviepy==1.0.3" "imageio-ffmpeg==0.6.0" "proglog==0.1.12" "tyro==1.0.6"
 
+# HeteroPulse, the transport between the env server and the learner of remote_env/ (both run in this image).
+# It is not on PyPI: the wheel is vendored in remote_env/wheels, with the commit it was built from noted there.
+# numpy, its only dependency, is already in the venv.
+RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache --no-deps ${ISAACLAB_PATH}/remote_env/wheels/heteropulse-*.whl
+
 # Fail the build if the variant does not carry the torch build it was asked for, the port did not
-# apply, or video recording or the SuperMimic dependencies are unavailable.
-RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algorithms as a, moviepy.editor, tyro, tensordict, mujoco; \
+# apply, or video recording, the SuperMimic dependencies or the remote_env transport are unavailable.
+RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algorithms as a, moviepy.editor, tyro, tensordict, mujoco, heteropulse; \
 assert torch.__version__ == '${TORCH_VERSION}+${TORCH_CUDA}', torch.__version__; \
-r.OffPolicyRunner, a.SAC, a.FlashSAC; print('torch', torch.__version__, 'CUDA', torch.version.cuda)"
+r.OffPolicyRunner, a.SAC, a.FlashSAC; print('torch', torch.__version__, 'CUDA', torch.version.cuda, 'heteropulse', heteropulse.__version__)"
 
 USER isaaclab
 WORKDIR ${ISAACLAB_PATH}

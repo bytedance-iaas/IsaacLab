@@ -35,7 +35,12 @@ p.add_argument(
     "rollout's update, async_runner.learn_overlap; SAC: each step's share of the gradient steps, sac_overlap.py)",
 )
 p.add_argument("--behav_w_max", type=float, default=2.0, help="PPO overlap: drop samples with pi_prox/pi_behav above")
-p.add_argument("--authority", default=None)
+p.add_argument(
+    "--streams",
+    type=int,
+    default=0,
+    help="extra TCP connections per env server that carry large frames in parallel; 0 uses the one connection",
+)
 p.add_argument("--iters", type=int, default=1500)
 p.add_argument("--seed", type=int, default=42)
 p.add_argument("--device", default="cuda:0")
@@ -79,7 +84,7 @@ if args.device.startswith("npu"):
 
     torch.npu.matmul.allow_hf32 = bool(args.npu_hf32)
     print("npu matmul allow_hf32:", torch.npu.matmul.allow_hf32, flush=True)
-env = MultiRemoteVecEnv(args.target.split(","), os.environ["ENV_TOKEN"], authority=args.authority)
+env = MultiRemoteVecEnv(args.target.split(","), os.environ["ENV_TOKEN"], streams=args.streams)
 print("connected:", env.cfg, "agent:", agent_cfg.class_name, flush=True)
 log_dir = os.path.join(
     "logs", "rsl_rl", agent_cfg.experiment_name, datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + "_" + args.run_name
