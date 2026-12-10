@@ -8,6 +8,6 @@ outside the image (an Ascend NPU host, say) installs it the same way:
 
 | wheel | source | built with |
 |---|---|---|
-| `heteropulse-0.2.0-py3-none-any.whl` | [bytedance-iaas/HeteroPulse](https://github.com/bytedance-iaas/HeteroPulse) commit `da4955b` (branch `feat/resident-sessions-token`) | `pip wheel --no-deps -w remote_env/wheels <checkout>` |
+| `heteropulse-0.2.0-py3-none-any.whl` | [bytedance-iaas/HeteroPulse](https://github.com/bytedance-iaas/HeteroPulse) commit `e7342eb` (branch `feat/resident-sessions-token`) | `pip wheel --no-deps -w remote_env/wheels <checkout>` |
 
 Its only dependency is numpy, which the image already carries; torch tensors are sent when torch is installed.
