@@ -17,8 +17,8 @@
 # that one layer into eight, verifies every file against the original, and pushes the result. Rerun it when the
 # base version changes.
 #
-# The copy is in a private repository. Outside the pipeline, log in to the registry first, or build on the
-# official image, which pulls anonymously (a local `docker push` has no layer size limit):
+# The copy pulls anonymously. To build on the official image instead (a local `docker push` has no layer size
+# limit):
 #
 #     docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t <name>:<tag> .
 #

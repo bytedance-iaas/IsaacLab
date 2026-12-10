@@ -268,7 +268,7 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 | 文件 | 基础镜像 | 适用 |
 |---|---|---|
-| `docker/Dockerfile` | `BASE_IMAGE` 默认为火山镜像仓库中的 `physicalai/isaac-lab-base:3.0.0`，即重新分层后的 `nvcr.io/nvidia/isaac-lab:3.0.0` | 流水线不传任何 build-arg 即可构建；在流水线之外可改用官方镜像，见下 |
+| `docker/Dockerfile` | `BASE_IMAGE` 默认为火山镜像仓库中的 `physicalai/isaac-lab-base:3.0.0`，即重新分层后的 `nvcr.io/nvidia/isaac-lab:3.0.0` | 流水线与大多数场景，不传任何 build-arg 即可构建 |
 | `docker/Dockerfile.v2` | `BASE_IMAGE` 没有默认值，必须指向自建的 `isaac-lab-base` | 需要自行构建基础镜像时 |
 
 只有 `docker/Dockerfile` 会换内网的 apt / PyPI 源、设 `HF_ENDPOINT` 并装 oniond，这些可用 `--build-arg NO_MIRROR=1` 一次关掉；`Dockerfile.v2` 不做这些。
@@ -282,11 +282,17 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 驱动上会报驱动过旧、CUDA 不可用，所以旧驱动的节点必须用 `cu128` 变体。
 
-从现成的基础镜像构建（单步）。默认的基础镜像在私有仓库中，流水线可直接拉取；在流水线之外构建时，先登录该仓库，或者像下面这样改用可匿名拉取的官方镜像：
+从现成的基础镜像构建（单步），默认的基础镜像可匿名拉取：
+
+```bash
+docker build -f docker/Dockerfile -t isaaclab:release-v2-cu130 .
+docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:release-v2-cu128 .
+```
+
+也可以改用官方镜像，结果相同：
 
 ```bash
 docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:release-v2-cu130 .
-docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 --build-arg TORCH_CUDA=cu128 -t isaaclab:release-v2-cu128 .
 ```
 
 自行构建基础镜像（两步）：
