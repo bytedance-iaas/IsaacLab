@@ -18,7 +18,7 @@ Phase 2 (optional): --states MOD:FUNC names a generator g(env) of yours that yie
   Without --states, phase 2 is listed as not checked and the result is decided by phase 1.
 
 example:
-  python success_audit.py --deliv ~/deliv --gym Puzzle-v0 --cfg pkg.env_cfg:PuzzleEnvCfg --success pkg.mdp:task_success \\
+  ./isaaclab.sh -p success_audit.py --deliv ~/deliv --gym Puzzle-v0 --cfg pkg.env_cfg:PuzzleEnvCfg --success pkg.mdp:task_success \\
       --states my_states:near_misses --out success.json
 """
 import os, sys

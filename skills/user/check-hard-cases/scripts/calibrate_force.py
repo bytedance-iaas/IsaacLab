@@ -23,7 +23,7 @@ rolled or tipped on its support once nearly all its weight was taken off: read t
 While a finding stands, a press / pull / push / hold / stillness number from this scene measures the setting, not the scene.
 
 example:
-  python calibrate_force.py --deliv ~/deliv --gym My-Task-v0 --cfg my_pkg.env_cfg:MyEnvCfg --objects mug,sugar_box --out calib.json
+  ./isaaclab.sh -p calibrate_force.py --deliv ~/deliv --gym My-Task-v0 --cfg my_pkg.env_cfg:MyEnvCfg --objects mug,sugar_box --out calib.json
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

@@ -19,7 +19,10 @@ Isaac Sim 6.1 with GPU PhysX, **[run]** seen in independent reviews of agent del
 
 1. List every number in the request and what it leaves free (next section), before writing any check.
 2. Once per machine, Run `scripts/calibrate_force.py --selftest` and `scripts/success_audit.py --selftest` (paths
-   relative to this skill's folder). A script whose self-test fails is not used; the rows it would give are
+   relative to this skill's folder). Launch every script with the Isaac Sim entry point,
+   `<isaaclab root>/isaaclab.sh -p <script> ...`, from a folder you can write to (the self-test writes its logs
+   to `./selftest_<script>/`): started with plain `python`, the scripts stop with "Isaac Sim is not installed"
+   in the release image. A script whose self-test fails is not used; the rows it would give are
    "not checked". Run the scripts and read `--help`; do not read their source.
 3. Calibrate the measurement with `calibrate_force.py` (Settings that change what a check measures). Until it
    passes, no force, hold or stillness number from the scene is evidence.
@@ -59,7 +62,7 @@ Isaac Sim 6.1 with GPU PhysX, **[run]** seen in independent reviews of agent del
   tolerance (a little too high, tilted, in the wrong place that also fits, hanging partway, still moving,
   still being pushed). When the request says a state must hold for a time after release, success must check
   that whole time after release, not one step. [run]
-- Run it as `python scripts/success_audit.py --deliv <dir> --gym <id> --cfg <module:Class> --success <module:function> --states <module:function>`.
+- Run it as `./isaaclab.sh -p scripts/success_audit.py --deliv <dir> --gym <id> --cfg <module:Class> --success <module:function> --states <module:function>`.
   The states generator is yours: it yields the constructed states and whether success must be true in each.
   `A_TRUE_AT_RESET` means credit with no action; `A_WRONG_ON_STATE` names the state that was judged wrong.
   Make the term need the agent's action and every tolerance, then run it again.
@@ -97,7 +100,7 @@ Isaac Sim 6.1 with GPU PhysX, **[run]** seen in independent reviews of agent del
   resting on its support must stay put under an upward force of 0.98 times its weight and rise by
   F/m·t²/2 under 1.02 times. If it fails, the setting is not usable; report the creep instead. [pod]
 - Run the calibration, and the 1 mm fall-back test of the entry above, as
-  `python scripts/calibrate_force.py --deliv <dir> --gym <id> --cfg <module:Class> --objects <a,b,...>`, before
+  `./isaaclab.sh -p scripts/calibrate_force.py --deliv <dir> --gym <id> --cfg <module:Class> --objects <a,b,...>`, before
   any press, pull, push, hold or stillness number is reported. Name parts that rest freely on a flat support with
   nothing on top of them: a part that carries another, or that rocks on its support, fails for that reason and
   says nothing about the scene. A member of a rigid object collection is named `collection/member`.
