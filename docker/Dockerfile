@@ -159,6 +159,17 @@ RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algo
 assert torch.__version__ == '${TORCH_VERSION}+${TORCH_CUDA}', torch.__version__; \
 r.OffPolicyRunner, a.SAC, a.FlashSAC; print('torch', torch.__version__, 'CUDA', torch.version.cuda, 'heteropulse', heteropulse.__version__)"
 
+# The render entrypoint of docker/charts: it starts Isaac Sim as a WebRTC-streamed workstation in
+# the foreground, and the chart names it in `args:` for mode=render. Baked into the image rather
+# than mounted, so a deployment carries no copy of it. Training mode never runs it and uses
+# `sleep infinity` instead; a 3.0 training run shows its view with `--viz viser`, which needs
+# nothing from this file.
+#
+# Installed as root, before the USER switch below, because /usr/local/bin is not writable by the
+# isaaclab user.
+COPY docker/start-workstation.sh /usr/local/bin/start-workstation.sh
+RUN chmod +x /usr/local/bin/start-workstation.sh
+
 USER isaaclab
 WORKDIR ${ISAACLAB_PATH}
 
