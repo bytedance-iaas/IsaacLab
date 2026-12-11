@@ -88,6 +88,21 @@ persistence:
   # under /workspace/isaaclab IN THE IMAGE — mounting a volume over that path hides the entire
   # installation and nothing starts. Keep this on a path the image does not populate.
   mountPath: /data
+  # Group that owns the mounted volume, rendered as the pod's securityContext.fsGroup.
+  #
+  # REQUIRED for this image, and the reason is easy to miss: the image runs as uid 1000, while a
+  # freshly provisioned volume arrives owned by root:root 0755. Without fsGroup the pod comes up
+  # healthy and `/data` is READ-ONLY to it -- the first checkpoint write fails with EACCES, long
+  # after the deployment looked fine, and the NOTES that tell you to keep checkpoints there are
+  # wrong. fsGroup makes the kubelet chown the volume's group and set it group-writable.
+  #
+  # 1000 is the image's own uid/gid (`isaaclab`). It did not matter for the v1 image, which had no
+  # USER instruction and therefore ran as root, writing anywhere; that is why the v1 chart has no
+  # fsGroup and why this is new here rather than a long-standing bug.
+  #
+  # Set it to null to render no securityContext at all, for an image that does run as root.
+  fsGroup: 1000
+
   # The claim is a StatefulSet volumeClaimTemplate, which binds if-exists: the PVC name is
   # derived as data-<release>-<ordinal>, and an existing one is REUSED with all its data rather
   # than replaced. So a reinstall keeps checkpoints, and `helm uninstall` deliberately leaves the
