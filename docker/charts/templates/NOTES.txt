@@ -1,0 +1,88 @@
+{{- $fullname := include "isaaclab.fullname" . -}}
+{{- $render := eq (include "isaaclab.isRender" .) "true" -}}
+Isaac Lab is deployed as {{ $fullname }} in namespace {{ .Release.Namespace }}, in {{ .Values.mode }} mode.
+
+Pod:     {{ $fullname }}-0
+Storage: data-{{ $fullname }}-0 ({{ .Values.persistence.size }}, {{ .Values.persistence.storageClass }}) at {{ .Values.persistence.mountPath }}
+{{- if $render }}
+Stream:  {{ include "isaaclab.streamServiceName" . }} ({{ if .Values.streaming.loadBalancer.create }}new CLB, {{ .Values.streaming.loadBalancer.bandwidthMbps }} Mbps{{ else }}CLB {{ .Values.streaming.loadBalancer.existingId }}, bandwidth as configured on it{{ end }}, {{ .Values.streaming.loadBalancer.addressType }})
+{{- end }}
+
+{{- if and $render (eq .Values.streaming.loadBalancer.addressType "PUBLIC") }}
+
+⚠️ THIS SESSION IS ON THE PUBLIC INTERNET, UNAUTHENTICATED
+  Isaac Sim's WebRTC endpoint authenticates nobody — there is no password step to fail. Anyone
+  who learns the address can drive this session: build, simulate, watch.
+{{- if .Values.streaming.exposeNvcfPort }}
+  Port {{ .Values.streaming.nvcfPort }} is published too, which is worse: it serves unauthenticated
+  asset conversion taking arbitrary file paths, and session termination. Turn off
+  streaming.exposeNvcfPort unless a client actually needs it.
+{{- end }}
+  Restrict it at the network layer — a CLB ACL or a security group rule allowing only the source
+  addresses that should reach it. The chart cannot do this for you. Or use
+  streaming.loadBalancer.addressType=PRIVATE and reach it over a bastion or VPN.
+{{- end }}
+
+1. Wait for the pod:
+
+     kubectl rollout status statefulset/{{ $fullname }} -n {{ .Release.Namespace }}
+
+{{- if $render }}
+{{- if .Values.streaming.publicEndpoint }}
+
+2. Isaac Sim starts on its own and advertises {{ .Values.streaming.publicEndpoint }}, which you
+   set explicitly. Point the Isaac Sim WebRTC Streaming Client at:
+
+     {{ .Values.streaming.publicEndpoint }}:{{ .Values.streaming.signallingPort }}
+
+   ⚠️ Make sure that address really reaches this pod. It is advertised to clients verbatim and
+   is never verified — a wrong one fails as a black screen, not an error.
+{{- else }}
+
+2. Get the address the stream is published on:
+
+     kubectl get svc {{ include "isaaclab.streamServiceName" . }} -n {{ .Release.Namespace }} \
+       -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+
+   The pod discovers this by itself — nothing needs to be configured. To confirm it did:
+
+     kubectl logs {{ $fullname }}-0 -n {{ .Release.Namespace }} -c wait-clb-ip
+
+   Point the Isaac Sim WebRTC Streaming Client at that address, port {{ .Values.streaming.signallingPort }}.
+{{- end }}
+
+3. Watch Isaac Sim start. It runs in the foreground, so its log is the container log:
+
+     kubectl logs -f {{ $fullname }}-0 -n {{ .Release.Namespace }}
+{{- else }}
+
+2. Exec in and launch training:
+
+     kubectl exec -it {{ $fullname }}-0 -n {{ .Release.Namespace }} -- bash
+
+   Nothing is exposed in train mode, by design. Write checkpoints and logs under
+   {{ .Values.persistence.mountPath }} so they survive the pod.
+
+3. To watch a run in a browser, add --viz viser to the training command:
+
+     python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
+       --task <task> --num_envs 64 --viz viser
+
+   It serves a page on port 8080 inside this pod. Nothing publishes it — forward the port:
+
+     kubectl port-forward pod/{{ $fullname }}-0 8080:8080 -n {{ .Release.Namespace }}
+
+   and open http://localhost:8080. The URL the run prints says localhost; that is cosmetic and
+   correct through the forward.
+
+   The browser draws the scene from geometry and per-frame poses, so no video encoder and no
+   LiveKit server are involved, and the node needs no rendering GPU for this.
+
+   ⚠️ The page has NO AUTHENTICATION, which is why this chart gives it no Service and no load
+   balancer: whoever can port-forward into this namespace is already trusted with the pod, and
+   publishing 8080 would put an unauthenticated control surface (pause, reset episode) on the
+   network instead.
+
+   ⚠️ A connected browser roughly HALVES throughput — measured 0.45 s/iteration with no
+   visualizer, 0.50 s with viser idle, 0.92 s with a browser rendering. Look, then close the tab.
+{{- end }}
