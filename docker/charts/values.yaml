@@ -1,0 +1,281 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Defaults are installable-anywhere, not tuned for any one cluster: training mode, no node pin,
+# no image tag and no load balancer. The image serves two different workloads and `mode` picks
+# which one this release runs.
+#
+# Chart 2.0.0 targets Isaac Lab 3.0, which dropped `train.py --stream`. The LiveKit publisher and
+# the viewer page that went with it are gone from this chart, and so is LiveKit itself: a training
+# run now shows its view with `--viz viser`, served from inside the training pod. See "BROWSER
+# VIEW OF A TRAINING RUN" at the bottom. A values file from 0.2.x is REFUSED, not ignored.
+
+# WHICH WORKLOAD THIS RELEASE RUNS.
+#
+#   train   Isaac Lab training. Nothing is exposed — you `kubectl exec` in and launch a run by
+#           hand. The pod idles on `sleep infinity`. No Service, no RBAC, no load balancer. A run
+#           that wants a browser view adds `--viz viser` and is reached with `kubectl
+#           port-forward`; see "BROWSER VIEW OF A TRAINING RUN" at the bottom of this file.
+#
+#   render  An Isaac Sim workstation, streamed to a WebRTC client: build scenes, simulate, watch
+#           it render. Adds a load balancer for the stream, the RBAC the pod needs to discover
+#           its own public address, and starts Isaac Sim automatically.
+#
+# The two need different hardware — rendering needs a GPU with a display engine and an NVENC
+# encoder, training does not. The chart does NOT check this: see "Hardware" in the chart README
+# for which machines each mode needs, and put the right ones in the node pool.
+#
+# ⚠️ `--viz viser` does NOT collapse these two into one. It draws the scene in the browser from
+#    geometry and per-frame poses, which is enough to watch a training run and nothing like a
+#    desktop: Isaac Sim's WebRTC carries keyboard and mouse back, so scenes can be built and the
+#    GUI driven. render mode is still the only one that does that, and it is still the only one
+#    that needs a load balancer, the RBAC to discover its own address, and an encoder.
+mode: train
+
+# Resource names come from the RELEASE name. ⚠️ The name also determines the PVC
+# (data-<name>-0), so renaming an EXISTING release strands its disk and starts on an empty one.
+# Pick the release name deliberately; do not rename later.
+nameOverride: ""
+
+image:
+  # The registry holding your build.
+  repository: ai-containers-cn-beijing.cr.volces.com/physicalai/isaaclab
+  # REQUIRED, and deliberately empty: the chart does not track the image. Builds are tagged per
+  # commit and there is no `latest`, so hardcoding one here would mean republishing the chart for
+  # every build — the chart version and the image version are not the same thing.
+  # Pass it at deploy time: `--set image.tag=<tag>`.
+  # ⚠️ Verify the tag exists before deploying: a tag that was never built gives ImagePullBackOff.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Empty on purpose. The GPU request below is what schedules the pod, so pinning a node is never
+# required — and an instance type from one cluster leaves the pod Pending forever on any other.
+# Fill it only to force a specific machine or GPU model, e.g.
+#   nodeSelector: { node.kubernetes.io/instance-type: <instance-type> }
+#   nodeSelector: { kubernetes.io/hostname: <node-name> }
+#
+# ⚠️ The two modes do NOT accept the same hardware: training wants compute, rendering needs a GPU
+# with a display engine and the NVENC encoder the WebRTC stream feeds off. A machine that trains
+# happily may not render at all, and the failure is a stream that connects and stays black rather
+# than an error. NOTHING HERE VERIFIES IT — the node pool has to be right. See the chart README.
+#
+# ⚠️ Worth doing once a PVC exists: zonal volumes (ebs-*) cannot follow a pod rescheduled into
+# another zone, so it can never attach the disk it already has.
+nodeSelector: {}
+
+tolerations: []
+affinity: {}
+
+# Container resources. ⚠️ nvidia.com/gpu is non-compressible: requests and limits MUST be equal
+# or the API server rejects the pod. cpu/memory may differ (cpu is compressible, you just get
+# throttled).
+#
+# One GPU is the right default for both modes: a render workstation drives a single display
+# pipeline, and a training smoke run fits. Raise the GPU count for real multi-GPU training.
+resources:
+  requests: { cpu: "8", memory: 64Gi, nvidia.com/gpu: "1" }
+  limits:   { cpu: "32", memory: 256Gi, nvidia.com/gpu: "1" }
+
+persistence:
+  # A block storage class from your cluster. Must support ReadWriteOnce.
+  storageClass: ""
+  size: 500Gi
+  # ⚠️ NOT /workspace, and not /workspace/isaaclab. Isaac Lab and the Isaac Sim install both live
+  # under /workspace/isaaclab IN THE IMAGE — mounting a volume over that path hides the entire
+  # installation and nothing starts. Keep this on a path the image does not populate.
+  mountPath: /data
+  # The claim is a StatefulSet volumeClaimTemplate, which binds if-exists: the PVC name is
+  # derived as data-<release>-<ordinal>, and an existing one is REUSED with all its data rather
+  # than replaced. So a reinstall keeps checkpoints, and `helm uninstall` deliberately leaves the
+  # PVC behind — delete it by hand to reclaim the disk.
+  # ⚠️ volumeClaimTemplates is IMMUTABLE: changing size or storageClass on an existing release
+  # makes `helm upgrade` fail.
+
+# /dev/shm for multi-process simulation and the PyTorch DataLoader. The 64Mi container default
+# overflows ("Bus error" / "out of shared memory") and the container cannot remount it without
+# CAP_SYS_ADMIN. Memory-backed, so it counts against resources.limits.memory — keep it well
+# under that.
+dshmSize: 16Gi
+
+# An ORDERED LIST, not a map: Helm's `range` sorts map keys, and reordering container env changes
+# the pod-template hash — which would restart the pod on upgrade for no reason.
+env:
+  # Required by mode=render: Kit's Vulkan backend needs the driver's graphics libraries
+  # (libGLX_nvidia, libnvidia-glcore) in the container, and the NVIDIA container runtime only
+  # injects them when the capabilities ask for it. In Kubernetes this env var IS the mechanism —
+  # the runtime hook reads it — so setting it here is enough.
+  #
+  # mode=train does not need it, `--viz viser` included: the browser does the drawing, so the
+  # container never opens a graphics device. Harmless to leave on, and it keeps one pod spec for
+  # both modes.
+  - { name: NVIDIA_DRIVER_CAPABILITIES, value: all }
+
+# Secrets mounted as environment, e.g. TOS credentials. Each is optional, so a missing one does not
+# block startup.
+envFromSecrets: []
+  # - tos-creds
+
+# ---------------------------------------------------------------------------------------------
+# RENDER MODE ONLY. Ignored entirely when mode=train.
+# ---------------------------------------------------------------------------------------------
+#
+# HOW THE STREAM REACHES A CLIENT, and why this is more involved than exposing a port:
+#
+# Isaac Sim streams over WebRTC. Signalling (TCP) only exchanges an SDP; the video travels over
+# UDP. The server has to advertise a REACHABLE address inside that SDP as an ICE candidate, and
+# on its own it only knows the address its socket is bound to — a private pod IP. A client given
+# such a candidate can never connect: signalling succeeds, the logs look healthy, and the picture
+# never arrives because ICE stays in checking.
+#
+# No proxy can fix this. Advertising an address is an application-level act and a transparent
+# proxy cannot rewrite the SDP body; an HTTP API gateway additionally cannot carry the UDP media
+# at all. Isaac Sim exposes no STUN/TURN settings either, so it cannot discover the address by
+# itself.
+#
+# So the chart hands it the address: the load balancer below has a stable VIP, an init container
+# reads that VIP from the Kubernetes API, and the entrypoint passes it to Isaac Sim. The VIP
+# belongs to the Service rather than the pod, so it survives pod replacement and upgrades.
+#
+# ⚠️ THE STREAM HAS NO AUTHENTICATION. Isaac Sim's WebRTC endpoint authenticates nobody — there is
+#    no setting for it anywhere in the livestream extension, because the design assumes a trusted
+#    network. Anyone who can reach the signalling port can drive that Isaac Sim session: build,
+#    simulate, watch. Network reachability is the ONLY access control there is, which is why
+#    addressType defaults to PRIVATE below. Read the chart README before going PUBLIC.
+streaming:
+  # WebRTC signalling. What the streaming client connects to.
+  signallingPort: 49100
+  # WebRTC media (UDP). Pinned with fixedHostPort so one port is exposed instead of the whole
+  # 47998-48020 range Isaac Sim would otherwise pick from at session setup.
+  # ⚠️ Changing this changes both the load balancer port and the Isaac Sim flag; they must agree.
+  mediaPort: 47998
+
+  # HTTP API of the omni.services.livestream.nvcf extension.
+  nvcfPort: 8011
+  # Whether that port is published on the load balancer. OFF: it is by far the worst thing on this
+  # Service to expose, and almost certainly not needed.
+  #
+  # It serves 15 unauthenticated endpoints — verified by fetching /openapi.json from the VIP with
+  # no credentials — among them `POST /convert/asset/process`, which takes an arbitrary
+  # `import_path` and `output_path`, and `POST /v1/streaming/endsession`. None of the routes
+  # declare an auth dependency, and the container runs as root.
+  #
+  # Off by default because the streaming client does not appear to use it: Isaac Lab's own
+  # `--livestream 1` sets only `port=49100` and never mentions 8011, which is the NVCF platform's
+  # orchestration API rather than part of the client protocol.
+  #
+  # ⚠️ That last part is INFERRED, not proven. If a client stops connecting after an upgrade, turn
+  #    this back on — and say so, because it means the inference was wrong.
+  exposeNvcfPort: false
+
+  # Skip the lookup and advertise this address verbatim. Normally left empty — the init container
+  # discovers the VIP on its own. Set it when the client reaches the pod through something the
+  # cluster knows nothing about, such as a DNAT rule or an external proxy.
+  publicEndpoint: ""
+
+  loadBalancer:
+    # Two ways to get a load balancer:
+    #   create: true   PROVISION a new CLB. Its VIP is assigned on creation and reported back on
+    #                  the Service; the init container waits for it. Takes 10-30s, and bills.
+    #   create: false  REUSE an existing CLB by id. Put it in existingId. Use this to keep an
+    #                  address people have already bookmarked, or to share one CLB across
+    #                  releases on distinct ports.
+    #
+    # ⚠️ A CLB this chart provisioned is DELETED with the Service on `helm uninstall`, and its
+    #    VIP goes with it — reinstalling gets a different address. Reuse an existing CLB for
+    #    anything whose address is written down somewhere.
+    create: true
+
+    # create=false: REQUIRED. The CLB instance id, e.g. clb-xxxxxxxxxxxxxxxx.
+    existingId: ""
+
+    # PRIVATE keeps the VIP inside the VPC; PUBLIC puts it on the internet.
+    #
+    # ⚠️ PUBLIC PUBLISHES AN UNAUTHENTICATED SESSION TO THE INTERNET. Anyone who learns the
+    #    address can drive that Isaac Sim — there is no password step to fail. The default is
+    #    PRIVATE so that reaching it takes a bastion or a VPN, and going public has to be a
+    #    decision somebody wrote down rather than something that happened by default.
+    #
+    #    If you do need PUBLIC, restrict it at the network layer — the chart cannot: put a CLB
+    #    ACL or a security group rule in front of it, allowing only the source addresses that
+    #    should have it. See "Exposure and hardening" in the chart README.
+    addressType: PRIVATE
+
+    # create=true: optional. Which subnet the CLB is placed in. Empty lets the platform choose.
+    # ⚠️ Must be in THIS cluster's VPC. A subnet from another VPC is the usual reason a CLB never
+    #    gets a VIP and the init container waits forever.
+    subnetId: ""
+
+    # Public bandwidth cap, Mbps. THIS CHART DEFAULTS TO 10; the PLATFORM default, which applies
+    # if this is left unset, is 1 Mbps and cannot carry video -- the stream connects, ICE
+    # completes, and the picture is a slideshow or stalls outright. That failure looks like a
+    # broken stream rather than a capped link, which is why the chart sets it explicitly.
+    #
+    # 10 Mbps is a working floor for one 1080p session. Raise it for higher resolution, a higher
+    # frame rate, or more than one concurrent viewer.
+    #
+    # ⚠️ Only applies when the chart CREATES the CLB. Binding to an existing one (create=false)
+    #    inherits whatever that CLB was given — check it in the console.
+    # Confirmed working end to end: a release requesting 10 came out as 10 Mbps on the EIP.
+    bandwidthMbps: 10
+
+    # EIP billing. Empty leaves it to the platform, which is the right default: the two modes
+    # (by bandwidth / by traffic) have very different cost profiles and picking one for you would
+    # be presumptuous. Set it deliberately if you know which you want.
+    eipBillingType: ""
+
+    # Extra annotations on the Service, for CLB options this chart does not model.
+    annotations: {}
+
+    # How long the init container waits for the VIP before giving up, in 5s attempts.
+    waitAttempts: 120
+
+# ---------------------------------------------------------------------------------------------
+# BROWSER VIEW OF A TRAINING RUN — no values, and nothing for this chart to deploy
+# ---------------------------------------------------------------------------------------------
+#
+# Isaac Lab 3.0 shows a training run in a browser with `--viz viser` on the training command:
+#
+#   kubectl exec -it <release>-0 -n <namespace> -- bash
+#   python scripts/reinforcement_learning/train.py --rl_library rsl_rl \
+#     --task Isaac-Velocity-Flat-G1 --num_envs 64 --viz viser
+#
+# The run serves a page on port 8080 from inside this pod (viser binds 0.0.0.0 by default, so it
+# is reachable without any further setting) and the BROWSER DRAWS THE SCENE: the container sends
+# robot geometry once and a pose per frame. Reach it from a workstation with
+#
+#   kubectl port-forward pod/<release>-0 8080:8080 -n <namespace>
+#
+# and open http://localhost:8080. The URL the run prints says `localhost` — that is cosmetic and
+# correct through the forward.
+#
+# WHY THERE IS NOTHING TO CONFIGURE HERE, and why that is a simplification rather than a gap:
+#
+# v1 encoded video inside the container and pushed it to a LiveKit server, which is why this chart
+# used to carry `stream.*`, a `viewer.*` page with its own image, its own load balancer and its own
+# password, and why a cluster needed a LiveKit release and a second CLB before anyone could watch a
+# run. All of that existed to move pixels off a pod that could not accept a connection. Sending
+# geometry instead removes the encoder, the relay and the page: the run is its own server, and
+# port-forward is already a path into the pod that this chart does not have to build.
+#
+# ⚠️ NO AUTHENTICATION, which is why this chart deliberately offers no Service or load balancer for
+#    it. Anyone who reaches port 8080 can watch the run and use the panel on the page (pause
+#    rendering, pause simulation, reset the episode). `kubectl port-forward` is the right way in
+#    precisely because it is already governed by the cluster's RBAC — whoever can forward a port
+#    into this namespace is already trusted with the pod. Publishing 8080 on a CLB instead would
+#    put an unauthenticated control surface on the network, and nothing in the chart could then
+#    take it back. If a page has to be reachable without kubectl, put an authenticating proxy in
+#    front of it and keep 8080 off the load balancer.
+#
+# ⚠️ A CONNECTED BROWSER HALVES TRAINING THROUGHPUT. Measured on one H20, G1 flat, 256 envs:
+#    0.45 s/iteration with no visualizer, 0.50 s with `--viz viser` and nobody watching, 0.92 s
+#    once a browser is connected and rendering. The viewer itself is nearly free; the per-frame
+#    push is not. Look, then close the tab — do not leave a page open on a long run.
+#
+# ⚠️ ONE PORT PER POD, so runs do not share an entry point the way LiveKit rooms did. Two runs
+#    started by hand in the SAME pod cannot both have 8080; give the second one a different port
+#    (the visualizer's `port` field, via the task's visualizer cfg — there is no CLI flag for it)
+#    or run them in separate releases.

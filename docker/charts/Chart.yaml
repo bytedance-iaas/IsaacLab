@@ -1,0 +1,40 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+apiVersion: v2
+name: isaaclab
+description: Isaac Lab on Kubernetes — training workloads, or an Isaac Sim workstation streamed over WebRTC
+type: application
+
+# Chart version. Bump on every packaging change. Independent of appVersion below: the chart can
+# change without the application changing, and vice versa.
+#
+# A MAJOR bump from the 0.2.x line, because this is a breaking change for anyone's values file:
+# stream.* and viewer.* are gone, and a values file that still carries them is refused rather than
+# ignored. See isaaclab.removed.validate in templates/_helpers.tpl.
+version: 2.0.0
+
+# Isaac Lab release this chart targets. Not the image tag — the chart pins no image (image.tag is
+# required at install time), so this tracks the repository version instead: this branch's own
+# release of Isaac Lab 3.0, not upstream 3.0.0 as published.
+#
+# What the version change means for this chart, rather than for the image: Isaac Lab 3.0 dropped
+# `train.py --stream`, so the LiveKit publisher and the viewer page this chart used to wire up have
+# no counterpart and were removed. Deploying a 2.x image with this chart leaves a run with no way
+# to show its view; use the 0.2.x chart for that.
+appVersion: "v3.0.0-bytedance"
+
+keywords:
+  - isaac-lab
+  - isaac-sim
+  - reinforcement-learning
+  - webrtc
+  - gpu
+  - kubernetes
+  - helm
+
+home: https://isaac-sim.github.io/IsaacLab/
+sources:
+  - https://github.com/bytedance-iaas/IsaacLab
