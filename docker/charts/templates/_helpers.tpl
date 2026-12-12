@@ -58,15 +58,15 @@ both can exist; the init container looks this one up by name.
 {{- printf "%s-stream" (include "isaaclab.fullname" .) }}
 {{- end }}
 {{/*
-The chart ships no default registry or tag, so catch both here: an empty one would otherwise
-render as "repo:" or ":tag" and surface much later as a confusing ImagePullBackOff.
+The chart ships no default image tag, so catch it here: an empty tag would otherwise render as
+"repo:" and surface much later as a confusing ImagePullBackOff.
 */}}
 {{- define "isaaclab.validate" -}}
 {{- if not .Values.image.tag }}
 {{- fail "image.tag is required: the chart does not track the image version. Pass --set image.tag=<tag>." }}
 {{- end }}
 {{- if not .Values.image.repository }}
-{{- fail "image.repository is required: the chart names no registry. Pass --set image.repository=<registry>/<repository>." }}
+{{- fail "image.repository is required." }}
 {{- end }}
 {{- if not .Values.persistence.storageClass }}
 {{- fail "persistence.storageClass is required: an empty storageClassName means 'disable dynamic provisioning' to Kubernetes, so the claim would never bind. Pass --set persistence.storageClass=<class> (kubectl get storageclass)." }}

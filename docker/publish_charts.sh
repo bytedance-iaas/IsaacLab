@@ -78,8 +78,7 @@ fi
 # The package is simply whatever lands in this otherwise empty directory, so the chart's identity
 # stays in Chart.yaml, which is where helm reads it too.
 mkdir -p "${work}/pkg"
-lint_args=(--set image.repository=ci-lint --set image.tag=ci-lint
-           --set persistence.storageClass=ci-lint)
+lint_args=(--set image.tag=ci-lint --set persistence.storageClass=ci-lint)
 
 # `helm lint` checks the chart's shape. It does NOT fail on a template error -- helm 4 logs
 # `funcMap fail` at INFO and still exits 0 -- so it cannot be the only gate here, or a chart that

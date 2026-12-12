@@ -23,7 +23,6 @@ cluster.
 
 ```bash
 helm install isaaclab-train ./docker/charts -n isaaclab --create-namespace \
-  --set image.repository=<registry>/<repository> \
   --set image.tag=<tag> --set persistence.storageClass=<class>
 ```
 
@@ -35,13 +34,12 @@ training command inside the pod and forward port 8080. See
 
 ```bash
 helm install isaaclab-render ./docker/charts -n isaaclab --create-namespace \
-  --set image.repository=<registry>/<repository> \
   --set image.tag=<tag> --set persistence.storageClass=<class> \
   --set mode=render --set streaming.loadBalancer.addressType=PUBLIC
 ```
 
-`image.repository`, `image.tag` and `persistence.storageClass` have no defaults the chart could
-guess, so it fails at render time rather than deploying something broken.
+`image.tag` and `persistence.storageClass` have no defaults the chart could guess, so it fails at
+render time rather than deploying something broken.
 
 Train mode needs no further decision: nothing is published for it and there is no second release
 to install beside it. Any Secret named in `envFromSecrets` (TOS credentials, say) must exist
@@ -492,3 +490,4 @@ on an empty one.
 
 **`nvidia.com/gpu` requests and limits must be equal.** It is non-compressible; the API server
 rejects the pod otherwise.
+
