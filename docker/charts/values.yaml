@@ -40,8 +40,10 @@ mode: train
 nameOverride: ""
 
 image:
-  # The registry holding your build.
-  repository: ai-containers-cn-beijing.cr.volces.com/physicalai/isaaclab
+  # REQUIRED, and deliberately empty like the tag below: the chart names no registry, so one
+  # chart serves whichever registry holds your build.
+  # Pass it at deploy time: `--set image.repository=<registry>/<repository>`.
+  repository: ""
   # REQUIRED, and deliberately empty: the chart does not track the image. Builds are tagged per
   # commit and there is no `latest`, so hardcoding one here would mean republishing the chart for
   # every build — the chart version and the image version are not the same thing.
