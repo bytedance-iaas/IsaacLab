@@ -14,7 +14,7 @@ type: application
 # A MAJOR bump from the 0.2.x line, because this is a breaking change for anyone's values file:
 # stream.* and viewer.* are gone, and a values file that still carries them is refused rather than
 # ignored. See isaaclab.removed.validate in templates/_helpers.tpl.
-version: 2.0.1
+version: 2.0.0
 
 # Isaac Lab release this chart targets. Not the image tag — the chart pins no image (image.tag is
 # required at install time), so this tracks the repository version instead: this branch's own
