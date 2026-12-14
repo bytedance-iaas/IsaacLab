@@ -36,7 +36,7 @@ ap.add_argument("--vx", default="0,1.0", help="range of the forward command, m/s
 ap.add_argument("--vy", default="-0.5,0.5")
 ap.add_argument("--wz", default="-1.0,1.0")
 ap.add_argument("--zero_frac", type=float, default=0.1, help="share of envs commanded to stand still")
-ap.add_argument("--start_clip", default="walk1_subject1", help="clip whose first frame is the start pose")
+ap.add_argument("--start_clip", default="", help="clip whose first frame is the start pose; default takes the first")
 ap.add_argument("--fall_height", type=float, default=0.45, help="pelvis height below this is a fall, m")
 ap.add_argument("--fall_tilt_deg", type=float, default=60.0)
 ap.add_argument("--randomize", action="store_true", help="keep the training randomization (default nominal)")
@@ -76,7 +76,9 @@ with ctx:
     names = env.motion.motion_names
     ends = env.motion.motion_ends
     starts = torch.cat([ends.new_zeros(1), ends[:-1]])
-    ci = next(i for i, n in enumerate(names) if args.start_clip in n)
+    ci = next((i for i, n in enumerate(names) if args.start_clip in n), None)
+    if ci is None:
+        raise SystemExit(f"--start_clip {args.start_clip!r} matches none of the loaded clips: {list(names)}")
     T = int(round(args.seconds / env.step_dt))
     assert int(ends[ci] - starts[ci]) > T + 2, "start clip shorter than the episode"
     settle = int(round(args.settle / env.step_dt))

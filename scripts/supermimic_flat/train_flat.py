@@ -17,13 +17,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.environ.get("SM_OFFICIAL_DIR", os.path.join(HERE, "..", "supermimic_official")))
 sys.path.insert(0, HERE)
-from common import base_parser, launch, motion_files  # noqa: E402
+from common import base_parser, fk_motion, launch  # noqa: E402
 
 
 def flat_args(ap):
     ap.add_argument("--reward_set", choices=["isaaclab", "paper"], default="isaaclab")
     ap.add_argument("--reward_mult", default="", help="per-term multipliers, e.g. termination=0,feet_air=2")
-    ap.add_argument("--fk_clip", default="walk1_subject1", help="any one clip; only its kinematic tree is used")
+    ap.add_argument("--fk_clip", default="", help="any one clip; only its kinematic tree is used")
     return ap
 
 
@@ -59,7 +59,7 @@ if __name__ == "__main__":
         from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
 
         cfg = flat_cfg(track_cfg, args)
-        cfg.motion_files = motion_files(args.fk_clip)[:1]
+        cfg.motion_files = fk_motion(args.fk_clip)
         runner_cfg = SuperMimicRunnerCfg()
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True

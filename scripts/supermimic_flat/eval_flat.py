@@ -23,7 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.environ.get("SM_OFFICIAL_DIR", os.path.join(HERE, "..", "supermimic_official")))
 sys.path.insert(0, HERE)
-from common import base_parser, launch, motion_files  # noqa: E402
+from common import base_parser, fk_motion, launch  # noqa: E402
 from train_flat import flat_args, flat_cfg  # noqa: E402
 
 ap = flat_args(base_parser())
@@ -57,7 +57,7 @@ with ctx:
     torch.manual_seed(args.seed)
     # no termination inside the env: a fall is judged here and the env is never reset mid-episode
     cfg = flat_cfg(track_cfg, args, fall_height=-1e9, fall_tilt=1e9, reset_vel_range=0.0)
-    cfg.motion_files = motion_files(args.fk_clip)[:1]
+    cfg.motion_files = fk_motion(args.fk_clip)
     env = G1FlatEnv(cfg)
     dev, N = env.device, env.num_envs
     rcfg = SuperMimicRunnerCfg()

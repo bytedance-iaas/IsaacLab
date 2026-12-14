@@ -21,7 +21,7 @@
 | 纯昇腾 NPU 训练 | 一台昇腾服务器完成仿真与学习 |
 | 异构训练 | 昇腾 NPU 或另一张显卡做策略学习，NVIDIA 显卡做仿真 |
 | Newton CPU 仿真的图回放 | CPU 仿真每次迭代快约 15% |
-| SuperMimic 训练 | 基于世界模型的训练方法，含两个预训练世界模型 |
+| SuperMimic 训练 | 基于世界模型的训练方法：行走任务与动作跟踪，两个 G1 各提供一个预训练世界模型 |
 
 ## 二、进入容器
 
@@ -64,10 +64,8 @@ kill -TERM -<上一步的 PGID>
 训练耗时较长，应以后台方式启动并写入日志，否则断开连接后训练会随之终止。本文的训练命令均可按如下方式包装：
 
 ```bash
-mkdir -p logs && setsid nohup <训练命令> > logs/<名称>.log 2>&1 < /dev/null &
+setsid nohup <训练命令> > /workspace/<名称>.log 2>&1 < /dev/null &
 ```
-
-容器以普通用户运行，`/workspace` 本身不可写，日志请放在 `/workspace/isaaclab` 下（如上面的 `logs/`）。
 
 ## 三、命令行
 
@@ -80,7 +78,7 @@ v2 使用上游 Isaac Lab 3.0 的命令行：
 | 任务名 | 如 `Isaac-Velocity-Rough-G1`；查看全部任务：`python scripts/environments/list_envs.py` |
 | 界面 | 默认无界面，不接受 `--headless`；需要在浏览器中查看时加 `--viz viser` |
 | 物理后端 | 由任务配置决定，可在命令末尾用 `physics=<后端>` 指定，如 `physics=newton_mjwarp`、`physics=isaacsim_physx` |
-| checkpoint | `--checkpoint` 指定文件路径；写 `latest` 时加载该实验最近一次训练目录中最新的模型 |
+| checkpoint | `--checkpoint` 指定文件路径，或 `latest` |
 | 算法切换 | `--agent rsl_rl_sac_cfg_entry_point`（SAC）、`--agent rsl_rl_flashsac_cfg_entry_point`（FlashSAC），不加为 PPO |
 | 参数覆盖 | 命令末尾追加 `env.xxx=值`、`agent.xxx=值` |
 | 训练目录 | `logs/rsl_rl/<实验名>/<启动时刻>/` |
@@ -118,7 +116,7 @@ python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-
 ### 查看进度
 
 ```bash
-grep -aE "Learning iteration|Mean reward|Time elapsed" logs/<名称>.log | tail -6
+grep -aE "Learning iteration|Mean reward|Time elapsed" /workspace/<名称>.log | tail -6
 ```
 
 ### 在浏览器中查看训练画面
@@ -157,9 +155,9 @@ python scripts/reinforcement_learning/play.py --rl_library rsl_rl --task Isaac-V
 
 `--agent` 须与训练时一致。导出的 `policy.onnx` 与 `policy.pt` 位于 checkpoint 同级的 `exported/` 目录，视频位于训练目录的 `videos/play/` 下。
 
-带 `--video` 时录完一段视频即自动退出；不带 `--video` 时回放会一直运行，需手动终止。
+带 `--video` 时录完一段视频即自动退出；不带 `--video` 时回放会一直运行，需手动终止。`--video` 依赖 MoviePy 与 imageio-ffmpeg，v2 镜像已包含；在自行安装的环境中缺少时会直接报错，可用 `pip install moviepy==1.0.3 imageio-ffmpeg==0.6.0` 补装。
 
-录制为什么要换入口：`--video` 需要启动 Kit 来渲染画面，而激活虚拟环境后直接用 `python` 运行时 Isaac Sim 不在 `PYTHONPATH` 上，会报 `Isaac Sim is not installed or not found on PYTHONPATH` 后退出；`./isaaclab.sh` 会先加载 Isaac Sim 的环境变量再执行。G1 的训练与不带 `--video` 的回放不受影响，它们走 Newton/MJWarp，用不到 Kit；SO-ARM101 使用 PhysX，训练和回放都要用 `./isaaclab.sh -p`。该脚本启动时会提示自己将在 Isaac Lab 3.1 移除，不影响本版本使用。
+录制为什么要换入口：`--video` 需要启动 Kit 来渲染画面，而激活虚拟环境后直接用 `python` 运行时 Isaac Sim 不在 `PYTHONPATH` 上，会报 `Isaac Sim is not installed or not found on PYTHONPATH` 后退出；`./isaaclab.sh` 会先加载 Isaac Sim 的环境变量再执行。纯训练与不带 `--video` 的回放不受影响，G1 平地走 Newton/MJWarp，用不到 Kit。该脚本启动时会提示自己将在 Isaac Lab 3.1 移除，届时此处改用 `uv run isaaclab`。
 
 ### 纯昇腾 NPU 训练
 
@@ -174,14 +172,11 @@ T=$(SHARD_CPUS=8-31,40-127 TASK=Isaac-Velocity-Flat-G1 bash remote_env/serve_sha
 ASCEND_RT_VISIBLE_DEVICES=0 taskset -c 0-7,128-135 python remote_env/train_remote.py --task Isaac-Velocity-Flat-G1 --target $T --device npu:0 --agent rsl_rl_cfg_entry_point --iters 1500
 ```
 
-- `serve_shards.sh` 的三个参数依次为仿真进程数、总环境数、起始端口；就绪后输出全部进程的地址，作为 `--target` 传给学习端。
-- `SHARD_CPUS` 与 `taskset` 的核号需按实际机器的 CPU 拓扑调整，使仿真进程与学习进程不共用物理核。
-- CPU 仿真默认开启图回放（把一个控制步的计算录成图再回放），无需额外参数。
-- 昇腾服务器上的仿真进程和学习端都要装通信库：`pip install remote_env/wheels/heteropulse-*.whl`（镜像内已预装）。
+`SHARD_CPUS` 与 `taskset` 的核号需按实际机器的 CPU 拓扑调整，使仿真进程与学习进程不共用物理核。昇腾服务器上的仿真进程和学习端都要装通信库：`pip install remote_env/wheels/heteropulse-*.whl`（镜像内已预装）。
 
 ### 异构训练
 
-NVIDIA 显卡一侧起常驻仿真服务。可用环境变量调整：`TASK`（任务，默认 `Isaac-Velocity-Flat-G1`）、`NUM_ENVS`（环境数，默认 4096）、`ENV_PORT`（端口，默认 18990）：
+NVIDIA 显卡一侧起常驻仿真服务，默认监听 18990 端口：
 
 ```bash
 export ENV_TOKEN=<令牌>
@@ -214,10 +209,10 @@ ENV_TOKEN=<令牌> python remote_env/ping.py --target <仿真端地址>:18990 --
 
 ### SO-ARM101 机械臂
 
-reach、lift、抓放三个任务已注册在 `isaaclab_tasks` 中，与其他任务使用同一个训练脚本。这三个任务使用 PhysX，需要 Isaac Sim，训练和回放的入口都是 `./isaaclab.sh -p`，用 `python` 会报 `Isaac Sim is not installed or not found on PYTHONPATH` 后退出：
+reach、lift、抓放三个任务已注册在 `isaaclab_tasks` 中，与其他任务使用同一个训练入口：
 
 ```bash
-./isaaclab.sh -p scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096 --max_iterations 1500
+python scripts/reinforcement_learning/train.py --rl_library rsl_rl --task Isaac-SO-ARM101-PnP-Bin-v0 --num_envs 4096 --max_iterations 1500
 ```
 
 | 任务 | 任务名 | 默认迭代次数 |
@@ -238,13 +233,20 @@ reach、lift、抓放三个任务已注册在 `isaaclab_tasks` 中，与其他�
 
 ### SuperMimic 训练
 
-训练 Isaac Lab 自带的 G1 平地任务，可选从预训练世界模型开始：
+训练 Isaac Lab 自带的 G1 平地任务（37 关节 G1，不需要额外的机器人文件）：
 
 ```bash
-python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --max_updates 2500 --wm_init <预训练世界模型文件>
+python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --max_updates 2500
 ```
 
-不加 `--wm_init` 时世界模型从头训练。预训练世界模型文件的说明见 `RELEASE_NOTE_v2.md` 的“预训练世界模型”一节。评测 SuperMimic 或 PPO 的 checkpoint：
+也可以从预训练世界模型开始，达标更新数约为从零训练的一半：
+
+```bash
+curl -sSL -o ~/smport/wm_g1_stock.pt 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_stock.pt'
+python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --max_updates 2500 --wm_init ~/smport/wm_g1_stock.pt
+```
+
+评测 SuperMimic 或 PPO 的 checkpoint：
 
 ```bash
 python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
@@ -254,7 +256,32 @@ python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
 python scripts/supermimic_flat/stock_g1/eval_stock.py --kind ppo --run logs/rsl_rl/g1_flat/<训练目录名>
 ```
 
-动作跟踪与 29 关节 G1 的行走任务需要额外的机器人模型与动作数据，见 `scripts/supermimic_flat/README.md`。
+29 关节 G1 的行走任务（`scripts/supermimic_flat/train_flat.py`）不需要动作数据，机器人模型随镜像提供。它同样可以从预训练世界模型开始，不加 `--wm_init` 则从头训练：
+
+```bash
+curl -sSL -o ~/smport/wm_g1_flat.pt 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_flat.pt'
+python scripts/supermimic_flat/train_flat.py --physics newton --out runs/flat --wm_init ~/smport/wm_g1_flat.pt
+```
+
+### SuperMimic 动作跟踪
+
+跟踪任务训练**你提供的动作数据**，镜像不含任何动作数据。每段动作一个 CSV，放在容器内 `~/smport/motions_csv/`。格式：每行一帧、30 fps、36 列——根位置 xyz [m]、根四元数 xyzw、29 个关节角 [rad]，列顺序与数据的获取方式见 `scripts/supermimic_flat/README.md`。训练启动时自动校验数据：不合规的文件会逐条列出原因并退出，`--skip_motion_check` 跳过校验。
+
+把数据放进容器：在 TOS 控制台把 CSV 上传到你的桶，对每个对象「获取链接」生成预签名 URL，再在容器内逐段拉取：
+
+```bash
+mkdir -p ~/smport/motions_csv
+curl -sSL -o ~/smport/motions_csv/<动作名>.csv '<预签名URL>'
+```
+
+完整流程示例（示例动作是程序生成的占位动作——站立摆臂，仅用于验证流程能走通；训练效果请换成真实动作数据）：
+
+```bash
+mkdir -p ~/smport/motions_csv
+curl -sSL -o ~/smport/motions_csv/example_motion.csv 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/example_motion.csv'
+python scripts/supermimic_official/train.py --physics newton --out runs/track --motions example_motion --max_updates 2000
+python scripts/supermimic_official/evaluate.py --physics newton --run runs/track
+```
 
 ## 五、取回训练产物
 

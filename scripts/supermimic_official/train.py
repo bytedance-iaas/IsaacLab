@@ -49,7 +49,7 @@ with ctx:
     from il_env import G1TrackingEnv
     from supermimic.runners.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
 
-    cfg.motion_files = motion_files(args.motions)
+    cfg.motion_files = motion_files(args.motions, check=not args.skip_motion_check)
     runner_cfg = SuperMimicRunnerCfg()
     # official train.py: runner sampling_mode "return" drives the command's "external" mode
     cfg.sampling_mode = "external" if runner_cfg.sampling_mode == "return" else runner_cfg.sampling_mode

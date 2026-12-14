@@ -69,7 +69,7 @@ with ctx:
     from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg, build_actor, build_world_model
     from supermimic.tasks.task_spec import build_actor_obs_td
 
-    cfg.motion_files = motion_files(args.motions)
+    cfg.motion_files = motion_files(args.motions, check=not args.skip_motion_check)
     if not wm_mode:
         cfg.pose_range, cfg.velocity_range, cfg.joint_position_range = {}, {}, (0.0, 0.0)
     env = G1TrackingEnv(cfg)
