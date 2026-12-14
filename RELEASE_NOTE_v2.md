@@ -175,16 +175,16 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 
 - **依据**：世界模型的输入为机器人状态、动作和随机化的物理参数，输出为下一步状态，其中不含指令、参考动作或奖励。它学到的是机器人对动作的动力学响应，与训练时执行的任务无关；任务之间的差别（目标与奖励）全部位于任务一层。因此，在一个任务上训练得到的世界模型可以直接用于同一机器人的其他任务。
 - **目的**：在 SuperMimic 已降低的仿真量之上进一步减少仿真。世界模型从头训练时，训练前期的仿真数据主要用于学习机器人的动力学；从预训练的世界模型开始，这部分无需重新学习。
-- **示例**：本版本以 G1 平地行走验证上述做法，为两种 G1 各提供一个预训练世界模型。两者的训练任务均不是前进行走本身。
+- **示例**：本版本以 G1 平地行走验证上述做法，为两种 G1 各提供一个预训练世界模型。37 关节的那个训练任务不是前进行走本身（而是后退行走），29 关节的那个训练任务即为行走，它的跨任务用途是动作跟踪。
 
 | | 29 关节 G1 | 37 关节 G1 |
 |---|---|---|
 | 对应的机器人 | 官方 SuperMimic 使用的 G1，电机参数按真实电机设置 | Isaac Lab 自带任务 `Isaac-Velocity-Flat-G1` 的 G1 |
-| 训练数据 | 动作跟踪训练的全过程：40 段 LAFAN1 动作，20000 次更新，约 2 亿仿真步 | “后退行走”任务（前向指令 −1～0 m/s）训练的全过程：5000 次更新，约 5100 万仿真步 |
-| 训练用时（一张 4090） | 2.35 小时 | 28 分钟 |
-| 已验证的目标任务 | 平地前进行走 | 平地前进行走 |
-| 文件名 | `supermimic_wm_g1_29dof_tracking.pt`（35 MB） | `supermimic_wm_g1_37dof_backward.pt`（35 MB） |
-| 下载地址 | 待提供 | 待提供 |
+| 训练数据 | 平地行走（速度指令）训练的全过程：5000 次更新，约 5100 万仿真步 | “后退行走”任务（前向指令 −1～0 m/s）训练的全过程：5000 次更新，约 5100 万仿真步 |
+| 训练用时（一张 4090） | 25 分钟 | 28 分钟 |
+| 已验证的目标任务 | 平地前进行走、动作跟踪 | 平地前进行走 |
+| 文件名 | `wm_g1_flat.pt`（35 MB） | `wm_g1_stock.pt`（35 MB） |
+| 下载地址 | `https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_flat.pt` | `https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_stock.pt` |
 
 - **文件内容**：仅含世界模型（网络权重与输入归一化统计量），不含策略。
 - **使用方法**：训练时指定 `--wm_init <文件>`。世界模型以该文件为初值并在训练中继续更新，策略仍从头训练。
@@ -363,12 +363,12 @@ ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Veloc
 SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡）：
 
 ```bash
-# 1. 预训练世界模型: 在“后退行走”上训练, 得到 runs/pre/ckpt_005000.pt
-#    (下载地址待提供; 拿到现成文件后本步可跳过, 把第 2 步的 --wm_init 指向该文件)
+# 1. 取预训练世界模型; 下面这条是自行复现它的命令, 直接下载则本步可跳过
+curl -sSL -o ~/wm_g1_stock.pt 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_stock.pt'
 python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/pre --vx=-1.0,0.0 --max_updates 5000
 
 # 2. 用它训练前进行走; 不加 --wm_init 则世界模型从头训
-python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --wm_init runs/pre/ckpt_005000.pt --max_updates 2500
+python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --wm_init ~/wm_g1_stock.pt --max_updates 2500
 
 # 3. 评测; PPO 的 checkpoint 用 --kind ppo --run logs/rsl_rl/g1_flat/<运行目录>
 python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
