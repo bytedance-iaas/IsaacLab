@@ -285,14 +285,29 @@ python scripts/supermimic_official/evaluate.py --physics newton --run runs/track
 
 ## 五、取回训练产物
 
-**[本机]** 整个训练目录（含全部 checkpoint，通常数百 MB 以上）：
+**单个文件**（`exported/policy.onnx`、某一个 `model_<迭代>.pt`）用 `kubectl cp`，拷完两端各算一次 md5 对一下：
 
 ```bash
-kubectl cp <pod名>:/workspace/isaaclab/logs/rsl_rl/<实验名>/<训练目录名> ./run_archive
+# [本机]
+kubectl cp <pod名>:/workspace/isaaclab/logs/rsl_rl/<实验名>/<训练目录名>/exported/policy.onnx ./policy.onnx
+md5 -q ./policy.onnx          # Linux 用 md5sum
+kubectl exec <pod名> -- md5sum /workspace/isaaclab/logs/rsl_rl/<实验名>/<训练目录名>/exported/policy.onnx
 ```
 
-只取导出的模型：
+**整个训练目录不要用 `kubectl cp`。** 它走 Kubernetes API Server 的 exec 流，几百 MB 以上会在中途断开，留下一个大小只差零点几个百分点、看不出异常的残缺文件（实测：一个 736 MB 的归档拷到 735 MB 断开，md5 不符）。改为先在容器里打包，再从容器直接推到你自己的 TOS 桶：
 
 ```bash
-kubectl cp <pod名>:/workspace/isaaclab/logs/rsl_rl/<实验名>/<训练目录名>/exported ./exported
+# [容器] 1. 打包。不要用 czf：checkpoint 压不动，803 MB 只压到 736 MB，却要十分钟单核
+cd /workspace/isaaclab/logs/rsl_rl/<实验名>
+tar cf /tmp/run_archive.tar <训练目录名>
+
+# [容器] 2. 记下校验值，下载完用它核对
+md5sum /tmp/run_archive.tar
+
+# [容器] 3. 上传。链接在你自己机器上签好再贴进来，容器内不需要 AK/SK
+curl -T /tmp/run_archive.tar '<预签名 PUT 链接>'
 ```
+
+签链接时按容器实际访问的域名签，即内网端点 `tos-cn-beijing.ivolces.com`——签名把主机名也算在内，用公网域名 `tos-cn-beijing.volces.com` 签的链接在容器里会被拒绝，反过来也一样。这两段传输（容器到桶、桶到本机）都不经过 API Server，没有上面那个尺寸限制。之后怎么从桶里取回由你决定（控制台、`tosutil`、SDK 均可），拿到本机再 `md5sum` 一次，与第 2 步的值一致即为完整。
+
+镜像内只有 `curl` 与 `wget`，没有预装 TOS 客户端或 SDK。没有桶时的备选：容器内 `python -m http.server`（解释器在 `$VIRTUAL_ENV/bin/python`）配 `kubectl port-forward`，再用 `curl` 下载，同样核对 md5；速度与 `kubectl cp` 相同，好处是断流时 `curl` 会报错而不是留下坏文件。

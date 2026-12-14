@@ -1,8 +1,8 @@
 # IsaacLab（火山引擎版）Release Note · v2
 
-分支 `release-v2`  ·  基线 Isaac Lab v3.0.0（Isaac Sim 6.2、rsl-rl-lib 5.5.1）
+分支 `release_v2`  ·  基线 Isaac Lab v3.0.0（Isaac Sim 6.2、rsl-rl-lib 5.5.1）
 
-v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法 SuperMimic（见“SuperMimic 训练”一节），以及 SO-ARM101 机械臂任务和浏览器查看训练画面（见同名两节）。
+v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、基于世界模型的训练方法 SuperMimic。此外把 v1 的 SO-ARM101 机械臂任务迁移到 Isaac Lab 3.0。容器镜像与浏览器查看训练画面两节是使用层面的说明，不是本版本的功能主体。
 
 昇腾部分让 Isaac Lab 的强化学习训练可以用昇腾 NPU 做策略学习。训练拆成物理仿真和策略学习两部分，两者经 [HeteroPulse](https://github.com/bytedance-iaas/HeteroPulse)
 连接，可以分开部署：仿真可以放在 NVIDIA 显卡上，也可以用 Newton 的 CPU 后端放在昇腾服务器自己的 CPU 上。
@@ -17,11 +17,10 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
   - **异构重叠**（SAC 主推）：仿真端推进环境的同时，学习端做梯度更新，两端不再互相等待。SAC 的做法是把每轮的梯度更新均摊到每一步仿真里，每轮的更新次数和超参不变。支持 PPO、SAC。
   - **选 SAC 时的效果**（G1 平地，昇腾 NPU 学习 + 一张 NVIDIA 显卡仿真，内网直连）：异构重叠在 4090 上每次迭代 970 ms，只用这张 4090 训练是 2044 ms，快 2.11 倍；五种显卡上快 1.45～2.17 倍，reward 与只用显卡训练在同一水平。
 - **SAC 与 FlashSAC**：以补丁形式加到 rsl-rl-lib 5.5.1 上（`sac_port/apply.sh`），与 PPO 共用训练入口，上游的训练脚本也可以直接使用。G1 平地与粗糙地形自带任务配置，用 `--agent` 切换：SAC 为 `rsl_rl_sac_cfg_entry_point`，FlashSAC 为 `rsl_rl_flashsac_cfg_entry_point`。粗糙地形上 SAC 的 reward 约为 PPO 的两倍。
-- **CPU 图回放**：Newton 在 CPU 上也能把一个控制步的计算录成图再回放，CPU 仿真每次迭代快约 15%。
-- **容器镜像**：基于 Isaac Lab v3.0.0 官方镜像，按宿主机的 NVIDIA 驱动提供 `cu130`（580 系列及以上）和 `cu128`（旧驱动）两个变体。
-- **SO-ARM101 机械臂**：v1 的 reach、lift、抓放三个任务迁移到 Isaac Lab 3.0，任务名不变，使用统一训练入口；修复了迁移中出现的底座固定与启动崩溃问题，以及 v1 即存在的 reach 训练发散。
-- **浏览器查看训练画面**：改用上游自带的 `--viz viser`，由浏览器绘制场景，不依赖显卡的视频编码器。
 - **SuperMimic 训练**：把 SuperMimic 官方代码移植到 Isaac Lab 上，并让它可以不依赖参考动作、直接按速度指令训练 G1 平地行走；提供两个预训练世界模型。定位是降低训练所需的仿真量：在自带任务 `Isaac-Velocity-Flat-G1` 上达到相同的行走精度，所需的仿真步数约为自带 PPO 的四分之一，使用预训练世界模型时约为十分之一。
+- **SO-ARM101 机械臂**：v1 的 reach、lift、抓放三个任务迁移到 Isaac Lab 3.0，任务名不变，使用统一训练入口；修复了迁移中出现的底座固定与启动崩溃问题，以及 v1 即存在的 reach 训练发散。
+
+此外有三处较小的改动，分别见“纯 NPU 训练”“浏览器查看训练画面”“容器镜像”三节：Newton 的 CPU 图回放使 CPU 仿真每次迭代快约 15%；浏览器查看训练画面改用上游自带的 `--viz viser`，不再依赖显卡的视频编码器；容器镜像按宿主机的 NVIDIA 驱动分 `cu130` 与 `cu128` 两个变体。
 
 ## 完整流程：起仿真 → 训练 → 取 checkpoint
 
@@ -40,7 +39,9 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 
 1. **起仿真**：纯 NPU 用 `serve_shards.sh` 在本机起多个 CPU 仿真进程；异构用 `serve_persist.sh` 在 NVIDIA 机器上起一个常驻服务，学习端断开后不退出，下次训练直接重连。
 2. **训练**：`train_remote.py` 连上仿真地址，把远端仿真当作本地环境使用。
-3. **取 checkpoint**：checkpoint 按 rsl-rl 的格式定期保存在日志目录里，PPO 可以用 `--resume` 从 checkpoint 续训。纯 NVIDIA 形态不需要第 1 步，直接用上游的训练脚本。
+3. **取 checkpoint**：checkpoint 按 rsl-rl 的格式定期保存在日志目录里，PPO 可以用 `--resume` 从 checkpoint 续训。
+
+以上是纯 NPU 与异构两种形态的流程。只用 NVIDIA 显卡时不需要第 1 步，直接用上游的训练脚本。
 
 ## 三种部署形态
 
@@ -137,7 +138,7 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 
 - **预训练世界模型**：世界模型的输入不含任务信息，学到的是机器人对动作的响应，因此在一个任务上训练得到的世界模型可以用作同一机器人另一个任务的起点。表中第三行不含预训练本身的仿真量。
 - **训练时间没有同比例缩短**：减少的仿真是用更多的网络计算换来的，仿真器本身的速度不变。该任务在显卡上的仿真开销较低，三行的 wall clock 依次为 5.0～6.8 min、7.2～9.1 min、3.8～4.5 min，只有使用预训练世界模型时短于 PPO。仿真开销更高的任务上未做测试。
-- **结果的范围**：以上为一个任务、每行 3 个随机种子的结果。
+- **结果的范围**：以上为一个任务的结果，前两行各 3 个随机种子，第三行为 4 次训练。
 
 这部分与上文的昇腾训练相互独立，在一张 NVIDIA 显卡上运行。代码位于 `scripts/supermimic_official/`（官方代码的移植）和 `scripts/supermimic_flat/`（行走任务），英文说明见 `scripts/supermimic_flat/README.md`。
 
@@ -150,13 +151,26 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 3. **训练 Isaac Lab 自带任务**。`Isaac-Velocity-Flat-G1` 使用另一种 G1（37 关节）。仿真一侧保持自带任务原样，不需要额外的机器人模型文件，可与自带 PPO 在同一任务上直接对比。
 4. **预训练世界模型与跨任务复用**。提供两个预训练世界模型，并验证了在一个任务上得到的世界模型可以作为同一机器人另一个任务的训练起点。
 
+上面第 1 条用官方任务本身检验：在 Isaac Lab 上跑通官方的动作跟踪训练，并在两个物理后端上各跑一次。动作数据为 LAFAN1 的 40 段动作，这是本次测量所用的数据，不随镜像或仓库分发。29 关节 G1，20000 次更新，一张 4090，单个随机种子。跟踪得分沿用官方的定义：每段动作从首帧确定性回放一次、不加随机化，整段的累计奖励与满分之比，再对所有动作取均值。
+
+| 物理后端 | 跟踪得分 | 完成的动作 | wall clock |
+|---|---|---|---|
+| Newton | 0.868 | 40 / 40 | 2.35 小时 |
+| PhysX | 0.872 | 40 / 40 | 2.85 小时 |
+
+两个后端的得分相差 0.004，40 段动作全部完成，说明移植后官方任务可以正常训练，且换后端不改变训练结果。这一组不与论文的数值作比较：物理引擎和环境实现都不同，数值不可比。
+
 ### 支持的任务
 
 | 任务 | 机器人 | 参考动作 | 来源 | 训练入口 |
 |---|---|---|---|---|
-| 动作跟踪 | 29 关节 G1（官方 SuperMimic 所用） | 需要（LAFAN1） | 官方任务的移植 | `scripts/supermimic_official/train.py` |
+| 动作跟踪 | 29 关节 G1（官方 SuperMimic 所用） | 需要，由用户自备 | 官方任务的移植 | `scripts/supermimic_official/train.py` |
 | 平地行走 | 29 关节 G1 | 不需要 | 本版本新增 | `scripts/supermimic_flat/train_flat.py` |
 | 平地行走 | 37 关节 G1（自带任务 `Isaac-Velocity-Flat-G1`） | 不需要 | 本版本新增 | `scripts/supermimic_flat/stock_g1/train_stock.py` |
+
+三个任务都不需要准备机器人模型。37 关节 G1 的正向运动学取自 Newton 求解器内部的 MuJoCo 模型；29 关节 G1 的模型（MJCF、网格与转换得到的 USD）随镜像提供，位于 `scripts/supermimic_official/assets/`。
+
+动作跟踪另需动作数据，由用户自备，镜像与仓库都不含动作数据。格式为每段动作一个 CSV：每行一帧、30 fps、36 列——根位置 xyz [m]、根四元数 xyzw、29 个关节角 [rad]。训练启动时逐个校验，不合规的文件列出原因并退出（`--skip_motion_check` 跳过校验，`scripts/supermimic_official/check_motions.py` 可单独校验）。下载与放置的命令见 QUICKSTART 的“SuperMimic 动作跟踪”一节。
 
 平地行走任务由官方任务一层替换得到，算法部分（世界模型及其训练、回放缓冲、策略更新、训练主循环）沿用官方文件，未作改动。官方任务一层有四处读取参考动作，逐项替换如下：
 
@@ -175,25 +189,27 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 
 - **依据**：世界模型的输入为机器人状态、动作和随机化的物理参数，输出为下一步状态，其中不含指令、参考动作或奖励。它学到的是机器人对动作的动力学响应，与训练时执行的任务无关；任务之间的差别（目标与奖励）全部位于任务一层。因此，在一个任务上训练得到的世界模型可以直接用于同一机器人的其他任务。
 - **目的**：在 SuperMimic 已降低的仿真量之上进一步减少仿真。世界模型从头训练时，训练前期的仿真数据主要用于学习机器人的动力学；从预训练的世界模型开始，这部分无需重新学习。
-- **示例**：本版本以 G1 平地行走验证上述做法，为两种 G1 各提供一个预训练世界模型。37 关节的那个训练任务不是前进行走本身（而是后退行走），29 关节的那个训练任务即为行走，它的跨任务用途是动作跟踪。
+- **示例**：本版本以 G1 平地行走验证上述做法，为两种 G1 各提供一个预训练世界模型。跨任务复用由 37 关节的那个验证：它训练自“后退行走”，用于前进行走时把达标所需的更新次数降到约三分之一（1000～1375 次降到 375～500 次）。29 关节的那个训练自行走任务本身，因此用于行走是同任务热启动；它也可以直接载入动作跟踪任务——首次更新时的状态预测损失为 0.02，随机初始化的世界模型为 2.70，但跟踪任务上的收敛速度未做测量。
 
 | | 29 关节 G1 | 37 关节 G1 |
 |---|---|---|
 | 对应的机器人 | 官方 SuperMimic 使用的 G1，电机参数按真实电机设置 | Isaac Lab 自带任务 `Isaac-Velocity-Flat-G1` 的 G1 |
 | 训练数据 | 平地行走（速度指令）训练的全过程：5000 次更新，约 5100 万仿真步 | “后退行走”任务（前向指令 −1～0 m/s）训练的全过程：5000 次更新，约 5100 万仿真步 |
 | 训练用时（一张 4090） | 25 分钟 | 28 分钟 |
-| 已验证的目标任务 | 平地前进行走、动作跟踪 | 平地前进行走 |
+| 已验证的目标任务 | 平地前进行走（与训练任务相同，属同任务热启动，见下文表格） | 平地前进行走（与训练任务不同，属跨任务复用） |
 | 文件名 | `wm_g1_flat.pt`（35 MB） | `wm_g1_stock.pt`（35 MB） |
 | 下载地址 | `https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_flat.pt` | `https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_stock.pt` |
 
 - **文件内容**：仅含世界模型（网络权重与输入归一化统计量），不含策略。
 - **使用方法**：训练时指定 `--wm_init <文件>`。世界模型以该文件为初值并在训练中继续更新，策略仍从头训练。
-- **自行训练**：任意一次 SuperMimic 训练保存的 checkpoint 均包含世界模型，可直接用于 `--wm_init`。上表两个文件的复现命令见“快速开始”。
-- **适用范围**：世界模型与机器人绑定，关节数、电机参数、动作缩放和控制周期须与训练时一致，更换机器人需重新训练。两个文件均只在平地任务上训练和验证。
+- **自行训练**：任意一次 SuperMimic 训练保存的 checkpoint 均包含世界模型，可直接用于 `--wm_init`。上表两个文件即分别用 `train_flat.py` 和 `stock_g1/train_stock.py --vx=-1.0,0.0` 跑 5000 次更新得到，命令见“快速开始”。
+- **适用范围**：世界模型与机器人绑定，关节数、电机参数、动作缩放和控制周期须与训练时一致，更换机器人需重新训练。两个文件都训练自平地行走任务，没有用过动作数据。
 - **不可冻结**：世界模型冻结后，策略会利用其预测误差（动作跟踪得分仅 0.58～0.62，约一半动作失败）。预训练世界模型是训练的起点，不能作为独立的仿真器使用。
 - **预训练的成本**：未计入下文的对比。一次预训练的仿真量高于训练单个行走任务，需在同一机器人的多个任务上复用才能摊薄。
 
 ### 训练效果
+
+以下两组都在本版本新增的平地行走任务上测得，与官方的动作跟踪任务无关。
 
 #### 平地行走的仿真量：与自带 PPO 对比
 
@@ -212,26 +228,18 @@ v2 包含三部分：昇腾 NPU 训练支持、基于世界模型的训练方法
 - **收敛后的精度**：两种方法一致，按平均速度计算的线速度误差为 0.04～0.06 m/s。
 - **对比条件的差异**：PPO 训练时带自带任务的随机推力与观测噪声，SuperMimic 训练时不带推力；评测时两者均不带。评测间隔为 PPO 每 50 次迭代、SuperMimic 每 125 次更新（种子 1 的从头训练为每 250 次），达标点的分辨率受此限制。
 
-#### 平地行走：29 关节 G1，世界模型来自动作跟踪
+#### 平地行走：29 关节 G1，使用预训练世界模型
 
-机器人为官方 SuperMimic 使用的 G1，预训练世界模型取自下一小节的动作跟踪训练。Newton，一张 4090，单个随机种子，评测方式同上。
+机器人为官方 SuperMimic 使用的 G1，预训练世界模型为 `wm_g1_flat.pt`。它训练自同一个行走任务，因此这一组是同任务热启动，不是上一小节那样的跨任务复用。Newton，一张 4090，4096 个环境，单个随机种子，评测方式同上。
 
 | 世界模型 | 训练量 | 仿真步数 | 10 秒不摔倒比例 | 线速度误差 | 转向误差 |
 |---|---|---|---|---|---|
 | 从头训练 | 1000 次更新 | 1030 万 | 1.00 | 0.052 m/s | 0.090 rad/s |
-| 预训练（动作跟踪） | 500 次更新 | 510 万 | 1.00 | 0.057 m/s | 0.063 rad/s |
-| 预训练（动作跟踪） | 5000 次更新 | 5120 万 | 1.00 | 0.018 m/s | 0.041 rad/s |
+| 从头训练 | 5000 次更新 | 5120 万 | 1.00 | 0.033 m/s | 0.069 rad/s |
+| `wm_g1_flat.pt` | 1000 次更新 | 1030 万 | 1.00 | 0.042 m/s | 0.061 rad/s |
+| `wm_g1_flat.pt` | 5000 次更新 | 5120 万 | 1.00 | 0.024 m/s | 0.053 rad/s |
 
-使用动作跟踪得到的世界模型时，以一半的仿真步数达到了与从头训练相近的精度。
-
-#### 动作跟踪：官方任务在 Isaac Lab 上的结果
-
-G1 跟踪 40 段 LAFAN1 动作，20000 次更新，一张 4090，单个随机种子。跟踪得分为整段动作的累计奖励与满分之比。
-
-| 物理后端 | 跟踪得分 | 完成的动作 | wall clock |
-|---|---|---|---|
-| Newton | 0.868 | 40 / 40 | 2.35 小时 |
-| PhysX | 0.872 | 40 / 40 | 2.85 小时 |
+从 `wm_g1_flat.pt` 开始，约 1250 次更新即达到从头训练 5000 次更新的精度。
 
 ## SO-ARM101 机械臂
 
@@ -262,7 +270,7 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 ## 容器镜像
 
-训练镜像在 Isaac Lab v3.0.0 的基础镜像（内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。
+训练镜像在 Isaac Lab v3.0.0 的基础镜像（内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。换入的源码含 29 关节 G1 的机器人模型（约 27 MB），因此 SuperMimic 的任务在镜像里无需另行准备资产。
 
 两个 Dockerfile 做的是同一件事，差别只在基础镜像从哪来：
 
@@ -287,14 +295,14 @@ v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 和 535 驱动上均实测�
 从现成的基础镜像构建（单步），默认的基础镜像可匿名拉取：
 
 ```bash
-docker build -f docker/Dockerfile -t isaaclab:release-v2-cu130 .
-docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:release-v2-cu128 .
+docker build -f docker/Dockerfile -t isaaclab:v2-cu130 .
+docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:v2-cu128 .
 ```
 
 也可以改用官方镜像，结果相同：
 
 ```bash
-docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:release-v2-cu130 .
+docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:v2-cu130 .
 ```
 
 自行构建基础镜像（两步）：
@@ -303,9 +311,9 @@ docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-la
 # 1. 上游的基础镜像(nvcr.io/nvidia/isaac-sim:6.2.0 + uv.lock 的依赖), 镜像名 isaac-lab-base
 docker compose --env-file docker/.env.base -f docker/docker-compose.yaml --profile base build
 # 2. 两个变体; BASE_IMAGE 没有默认值, 必须指向第 1 步的镜像
-docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base -t isaaclab:release-v2-cu130 .
+docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base -t isaaclab:v2-cu130 .
 docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --build-arg TORCH_CUDA=cu128 \
-  -t isaaclab:release-v2-cu128 .
+  -t isaaclab:v2-cu128 .
 ```
 
 基础镜像的构建要下载约一千个 Python 包。直连 PyPI 很慢时，可以把 `uv.lock` 中的 `https://files.pythonhosted.org/` 整体替换为镜像站的对应地址（包的版本和校验值不变）。
@@ -322,7 +330,8 @@ docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --bui
 | `remote_env/serve_persist.sh` | 异构：起常驻仿真服务 |
 | `remote_env/train_remote.py` | 连接仿真地址训练 |
 | `remote_env/ping.py` | 检查到仿真服务的连通性与每步往返时延 |
-| `scripts/supermimic_official/train.py` | SuperMimic 动作跟踪训练（29 关节 G1） |
+| `scripts/supermimic_official/train.py` | SuperMimic 动作跟踪训练（29 关节 G1，动作数据由用户自备） |
+| `scripts/supermimic_official/check_motions.py` | 单独校验动作 CSV 是否符合格式 |
 | `scripts/supermimic_flat/train_flat.py` | SuperMimic 平地行走训练（29 关节 G1） |
 | `scripts/supermimic_flat/stock_g1/train_stock.py` | SuperMimic 训练自带任务 `Isaac-Velocity-Flat-G1` |
 | `scripts/supermimic_flat/stock_g1/eval_stock.py` | 用同一套评测给 SuperMimic 和 PPO 的 checkpoint 打分 |
@@ -363,15 +372,30 @@ ASCEND_RT_VISIBLE_DEVICES=0 python remote_env/train_remote.py --task Isaac-Veloc
 SuperMimic，自带任务 `Isaac-Velocity-Flat-G1`（一张 NVIDIA 显卡）：
 
 ```bash
-# 1. 取预训练世界模型; 下面这条是自行复现它的命令, 直接下载则本步可跳过
+# 1. 下载预训练世界模型
 curl -sSL -o ~/wm_g1_stock.pt 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_stock.pt'
-python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/pre --vx=-1.0,0.0 --max_updates 5000
+#    (可选)自行复现这个文件: 训练"后退行走", 其 checkpoint 即可用作 --wm_init
+#    python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/pre --vx=-1.0,0.0 --max_updates 5000
 
 # 2. 用它训练前进行走; 不加 --wm_init 则世界模型从头训
 python scripts/supermimic_flat/stock_g1/train_stock.py --out runs/walk --wm_init ~/wm_g1_stock.pt --max_updates 2500
 
 # 3. 评测; PPO 的 checkpoint 用 --kind ppo --run logs/rsl_rl/g1_flat/<运行目录>
 python scripts/supermimic_flat/stock_g1/eval_stock.py --kind sm --run runs/walk
+```
+
+SuperMimic，29 关节 G1 的行走与动作跟踪（一张 NVIDIA 显卡）：
+
+```bash
+# 行走: 机器人模型随镜像提供, 不需要准备任何文件
+curl -sSL -o ~/wm_g1_flat.pt 'https://isaaclab-ckpt-test.tos-cn-beijing.volces.com/supermimic/wm_g1_flat.pt'
+python scripts/supermimic_flat/train_flat.py --physics newton --out runs/flat --wm_init ~/wm_g1_flat.pt
+python scripts/supermimic_flat/eval_flat.py --physics newton --run runs/flat
+
+# 动作跟踪: 先把自备的动作 CSV 放到 ~/smport/motions_csv/, 格式见上文"支持的任务"
+python scripts/supermimic_official/check_motions.py --dir ~/smport/motions_csv
+python scripts/supermimic_official/train.py --physics newton --out runs/track
+python scripts/supermimic_official/evaluate.py --physics newton --run runs/track
 ```
 
 SO-ARM101 抓放（一张 NVIDIA 显卡，PhysX）：

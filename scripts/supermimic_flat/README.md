@@ -84,7 +84,7 @@ normalization), no policy:
 | `wm_g1_stock.pt` | 37-DoF G1 of `Isaac-Velocity-Flat-G1` | backward walking (`--vx=-1.0,0.0`), 5000 updates (28 min) | forward walking (`stock_g1/train_stock.py`) |
 
 Neither was trained on motion data. `wm_g1_stock.pt` shows the cross-task case: trained on backward walking only,
-it halves the updates a forward-walking run needs. `wm_g1_flat.pt` was trained on the walking task itself, so for
+it cuts the updates a forward-walking run needs to about a third (1000-1375 down to 375-500). `wm_g1_flat.pt` was trained on the walking task itself, so for
 walking it is a same-task warm start; its cross-task use is motion tracking, where it loads and starts the world
 model an order of magnitude closer than a random one (state loss 0.02 against 2.70 at the first update).
 
