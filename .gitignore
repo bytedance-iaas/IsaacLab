@@ -16,6 +16,9 @@
 **/*.usda
 **/*.usdc
 **/*.usdz
+# except the G1 robot of the SuperMimic port, which ships with the image so that its tasks need no
+# asset preparation: converted from the MJCF beside it by scripts/supermimic_official/convert_g1.py
+!scripts/supermimic_official/assets/g1_usd/**
 
 # Python
 .DS_Store

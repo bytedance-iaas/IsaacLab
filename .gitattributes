@@ -12,6 +12,10 @@
 *.jit filter=lfs diff=lfs merge=lfs -text
 *.hdf5 filter=lfs diff=lfs merge=lfs -text
 
+# The G1 robot of the SuperMimic port is stored as plain blobs beside its meshes, so that a clone
+# without git-lfs -- an image build among them -- still yields a robot the tasks can load.
+scripts/supermimic_official/assets/g1_usd/** !filter !diff !merge
+
 source/isaaclab_tasks/test/golden_images/**/*.png filter=lfs diff=lfs merge=lfs -text
 
 # Generated actuator plots are reviewed as rendered images rather than XML.
