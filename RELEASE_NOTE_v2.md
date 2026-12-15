@@ -20,9 +20,13 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 - **SuperMimic 训练**：把 SuperMimic 官方代码移植到 Isaac Lab 上，并让它可以不依赖参考动作、直接按速度指令训练 G1 平地行走；提供两个预训练世界模型。定位是降低训练所需的仿真量：在自带任务 `Isaac-Velocity-Flat-G1` 上达到相同的行走精度，所需的仿真步数约为自带 PPO 的四分之一，使用预训练世界模型时约为十分之一。
 - **SO-ARM101 机械臂**：v1 的 reach、lift、抓放三个任务迁移到 Isaac Lab 3.0，任务名不变，使用统一训练入口；修复了迁移中出现的底座固定与启动崩溃问题，以及 v1 即存在的 reach 训练发散。
 
-此外有三处较小的改动，分别见“纯 NPU 训练”“浏览器查看训练画面”“容器镜像”三节：Newton 的 CPU 图回放使 CPU 仿真每次迭代快约 15%；浏览器查看训练画面改用上游自带的 `--viz viser`，不再依赖显卡的视频编码器；容器镜像按宿主机的 NVIDIA 驱动分 `cu130` 与 `cu128` 两个变体。
+此外有三处较小的改动，分别见“纯 NPU 训练”“浏览器查看训练画面”“容器镜像”三节：Newton 的 CPU 图回放使 CPU 仿真每次迭代快约 15%；浏览器查看训练画面改用上游自带的 `--viz viser`，不再依赖显卡的视频编码器；容器镜像由单个 `docker/Dockerfile` 构建，要求 580 系列及以上的 NVIDIA 驱动。
 
-## 完整流程：起仿真 → 训练 → 取 checkpoint
+## 昇腾 NPU 与异构训练
+
+本节的内容都属于昇腾部分。SAC 与 FlashSAC 在纯 NVIDIA 上也可单独使用，SuperMimic、SO-ARM101 与浏览器查看训练画面则不走这套流程，见各自的章节。
+
+### 完整流程：起仿真 → 训练 → 取 checkpoint
 
 ```
   ① 起仿真(serve_shards.sh / serve_persist.sh)
@@ -43,16 +47,9 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 
 以上是纯 NPU 与异构两种形态的流程。只用 NVIDIA 显卡时不需要第 1 步，直接用上游的训练脚本。
 
-## 三种部署形态
+### 三种部署形态
 
-```
-① 纯 NVIDIA              ② 异构                              ③ 纯 NPU
-┌────────────┐          ┌──────────┐       ┌──────────┐     ┌────────────────┐
-│ 一张 N 卡  │          │ NPU/N 卡 │  TCP  │ N 卡     │     │ 一台昇腾服务器 │
-│ 物理仿真   │          │ 策略学习 │◀─────▶│ 物理仿真 │     │ CPU 多进程仿真 │
-│ 策略学习   │          └──────────┘       └──────────┘     │ NPU 策略学习   │
-└────────────┘                                               └────────────────┘
-```
+三种形态的区别在于物理仿真和策略学习各自放在什么设备上：① 两者都在一张 NVIDIA 显卡上；② 两者分开，经 HeteroPulse 连接，可以在两台机器上；③ 两者在同一台昇腾服务器上，仿真用 CPU、学习用 NPU。
 
 | | ① 纯 NVIDIA | ② 异构 | ③ 纯 NPU |
 |---|---|---|---|
@@ -61,7 +58,7 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 | 主要开销 | — | 每步一次网络往返 | CPU 物理仿真 |
 | 适用场景 | 有 N 卡，要最快出结果 | 要把学习卸到另一个设备，或用异构重叠加速 SAC | 只有昇腾机器 |
 
-## 学习循环：串行与异构重叠
+### 学习循环：串行与异构重叠
 
 `train_remote.py --mode` 选择学习循环。
 
@@ -74,14 +71,14 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 - **重叠 PPO**：采第 k 轮数据时，后台做第 k−1 轮的更新，采集用的策略落后一次更新。损失用解耦 PPO（按采集时的策略给样本加权修正），`--behav_w_max` 是丢弃样本的权重上限。
 - **收益的前提**：仿真端和学习端要在两个设备上。两者挤在同一张显卡上时互相抢占，重叠 SAC 只快约 6%。
 
-## 纯 NPU 训练
+### 纯 NPU 训练
 
 - **多进程仿真**：环境平均分给多个 Newton CPU 仿真进程。Warp 的 CPU 后端单进程只用得上一个核，拆开才能铺满整机。
 - **绑核**：每个仿真进程固定在一个物理核及其超线程上，学习进程单独占几个核，互不抢占。
 - **异步采集**：各仿真进程独立推进，不逐步同步，只在每次迭代结束时汇合。
 - **CPU 图回放**：一个控制步的计算录成图再回放，仿真结果与不回放时一致，每次迭代快约 15%。
 
-## 异构训练
+### 异构训练
 
 - **环境即服务**：仿真端用 HeteroPulse 的常驻会话（`serve_resident`）把 Isaac Lab 环境包成服务，学习端把它当成普通的本地环境使用。同一时刻只服务一个学习端，第二个连接会立刻被拒绝并提示是谁在用；学习端异常退出后服务端自行释放，等下一个连接。
 - **常驻服务**：仿真服务在学习端断开后不退出，免去每次几分钟的启动。
@@ -90,11 +87,11 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 - **通信层实测**（G1 平地 4096 个环境，学习端 H20，20 轮，取末 10 轮的单轮耗时，括号内为同一机器上 gRPC 版的数值）：仿真端为 4090 时 PPO 0.74 s（0.90 s）、SAC 串行 2.25 s（2.45 s）、SAC 异构重叠 1.73 s（1.89 s）；仿真端与学习端同在一台 H20 机器时 PPO 0.88 s（0.96 s）、SAC 串行 2.38 s（2.51 s）、SAC 重叠 1.69 s（1.85 s）、FlashSAC 1.37 s（1.44 s）。`ping.py` 测得跨机一步往返约 25 ms，其中仿真器 22 ms，网络与编解码 3.2 ms，每步上传 0.61 MB、下载 2.07 MB；同机时网络与编解码不到 1 ms。在这条内网上 `--streams` 取 0、2、4、8 没有差别，保持默认 0 即可。
 - PPO、SAC、FlashSAC 共用同一个仿真服务。
 
-## 训练效果与耗时
+### 训练效果与耗时
 
 任务为 G1 速度跟踪，reward 为末 50 次迭代的平均值。
 
-### 单机：纯 NVIDIA 与纯 NPU
+#### 单机：纯 NVIDIA 与纯 NPU
 
 纯 NVIDIA 是一张 4090；纯 NPU 是一台昇腾 950PR 服务器，96 个 CPU 仿真进程加一张 NPU。每格为 wall clock 和 reward，单个随机种子。
 
@@ -109,7 +106,7 @@ v2 的新能力有三项：昇腾 NPU 训练支持、SAC 与 FlashSAC 算法、�
 - **粗糙地形用 SAC**：reward 约为 PPO 的两倍，wall clock 多 30%～50%。
 - **纯 NPU 上 SAC 用异构重叠**：每次迭代从串行的 2603 ms 降到 1822 ms，快 1.43 倍。
 
-### 异构：昇腾 NPU 学习 + NVIDIA 显卡仿真
+#### 异构：昇腾 NPU 学习 + NVIDIA 显卡仿真
 
 昇腾 950PR 服务器做学习端，NVIDIA 显卡做仿真，两者经内网直连，每步的网络往返为 1.9～3.5 ms。平地 G1，SAC，一张 NPU 配一张显卡。NPU 学习端开降精度矩阵乘法（HF32，`train_remote.py` 默认开启）。
 
@@ -272,37 +269,25 @@ v1 的 `--stream` 在容器内渲染画面，编码成视频推给观看页，�
 
 训练镜像在 Isaac Lab v3.0.0 的基础镜像（内含 Isaac Sim 6.2 和 `uv.lock` 锁定的全部依赖）之上，换入本分支源码，打上 SAC / FlashSAC 补丁，并补装基础镜像未包含的三类依赖：视频录制所需的 MoviePy、imageio-ffmpeg（版本取自 `uv.lock`，缺少时 `--video` 直接报错），SuperMimic 所需的 tyro，以及 `remote_env` 的通信库 HeteroPulse（wheel 随仓库提供）。换入的源码含 29 关节 G1 的机器人模型（约 27 MB），因此 SuperMimic 的任务在镜像里无需另行准备资产。
 
-两个 Dockerfile 做的是同一件事，差别只在基础镜像从哪来：
-
-| 文件 | 基础镜像 | 适用 |
-|---|---|---|
-| `docker/Dockerfile` | `BASE_IMAGE` 默认为火山镜像仓库中的 `physicalai/isaac-lab-base:3.0.0`，即重新分层后的 `nvcr.io/nvidia/isaac-lab:3.0.0` | 流水线与大多数场景，不传任何 build-arg 即可构建 |
-| `docker/Dockerfile.v2` | `BASE_IMAGE` 没有默认值，必须指向自建的 `isaac-lab-base` | 需要自行构建基础镜像时 |
-
-只有 `docker/Dockerfile` 会换内网的 apt / PyPI 源、设 `HF_ENDPOINT` 并装 oniond，这些可用 `--build-arg NO_MIRROR=1` 一次关掉；`Dockerfile.v2` 不做这些。
-
-按宿主机的 NVIDIA 驱动选变体，两者只差 torch 的 CUDA 构建：
-
-| 变体 | 构建参数 | torch | 适用驱动 |
-|---|---|---|---|
-| 官方原样 | `TORCH_CUDA=cu130`（默认） | 2.11.0+cu130 | 580 系列及以上 |
-| 旧驱动 | `TORCH_CUDA=cu128` | 2.11.0+cu128 | 550 系列（535 未实测） |
-
-v3.0.0 锁定的 torch 是 CUDA 13 构建，在 550 和 535 驱动上均实测到驱动过旧、CUDA 不可用（535.129.03 上报 `found version 12020`），所以旧驱动的节点必须用 `cu128` 变体。
-
-流水线目前只有一个构建任务，不传构建参数，产出的是 `cu130` 变体。要让流水线同时产出 `cu128` 变体，需要再加一个构建任务，在构建参数中填 `--build-arg TORCH_CUDA=cu128`，并使用不同的镜像标签。
-
-从现成的基础镜像构建（单步），默认的基础镜像可匿名拉取：
+镜像由 `docker/Dockerfile` 一步构建。`BASE_IMAGE` 默认为火山镜像仓库中的 `physicalai/isaac-lab-base:3.0.0`，即重新分层后的 `nvcr.io/nvidia/isaac-lab:3.0.0`，可匿名拉取，不传任何 build-arg 即可构建：
 
 ```bash
-docker build -f docker/Dockerfile -t isaaclab:v2-cu130 .
-docker build -f docker/Dockerfile --build-arg TORCH_CUDA=cu128 -t isaaclab:v2-cu128 .
+docker build -f docker/Dockerfile -t isaaclab:v2 .
 ```
+
+镜像中的 torch 是 v3.0.0 锁定的 2.11.0+cu130，为 CUDA 13 构建，**要求宿主机的 NVIDIA 驱动为 580 系列及以上**；更早的驱动上实测到驱动过旧、CUDA 不可用。
 
 也可以改用官方镜像，结果相同：
 
 ```bash
-docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:v2-cu130 .
+docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:v2 .
+```
+
+构建默认走内网源：apt 用 `mirrors.ivolces.com`，PyPI 用阿里云，`HF_ENDPOINT` 用 `hf-mirror.com`，并从火山引擎的内部仓库安装数据加速守护进程 oniond。这些地址只在火山引擎网络内可解析，在外网构建时加 `--build-arg NO_MIRROR=1`，依赖它们的步骤会整体跳过、改为直连上游源，镜像中也不含 oniond；基础镜像同时要换成官方镜像：
+
+```bash
+docker build -f docker/Dockerfile --build-arg NO_MIRROR=1 \
+  --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t isaaclab:v2 .
 ```
 
 自行构建基础镜像（两步）：
@@ -310,10 +295,8 @@ docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-la
 ```bash
 # 1. 上游的基础镜像(nvcr.io/nvidia/isaac-sim:6.2.0 + uv.lock 的依赖), 镜像名 isaac-lab-base
 docker compose --env-file docker/.env.base -f docker/docker-compose.yaml --profile base build
-# 2. 两个变体; BASE_IMAGE 没有默认值, 必须指向第 1 步的镜像
-docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base -t isaaclab:v2-cu130 .
-docker build -f docker/Dockerfile.v2 --build-arg BASE_IMAGE=isaac-lab-base --build-arg TORCH_CUDA=cu128 \
-  -t isaaclab:v2-cu128 .
+# 2. 在它之上构建训练镜像
+docker build -f docker/Dockerfile --build-arg BASE_IMAGE=isaac-lab-base -t isaaclab:v2 .
 ```
 
 基础镜像的构建要下载约一千个 Python 包。直连 PyPI 很慢时，可以把 `uv.lock` 中的 `https://files.pythonhosted.org/` 整体替换为镜像站的对应地址（包的版本和校验值不变）。

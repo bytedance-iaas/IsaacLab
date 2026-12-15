@@ -22,8 +22,16 @@
 #
 #     docker build -f docker/Dockerfile --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t <name>:<tag> .
 #
-# `docker/Dockerfile.v2` is the same image without the Volcengine parts; see it and `RELEASE_NOTE_v2.md`
-# for the two torch variants. Keep the two files in step.
+# Off the Volcengine network neither the package mirrors nor the oniond repository resolves, and the base
+# image above is unreachable. NO_MIRROR=1 skips every step that depends on them and builds against the
+# upstream sources; pair it with the official base image:
+#
+#     docker build -f docker/Dockerfile --build-arg NO_MIRROR=1 \
+#         --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t <name>:<tag> .
+#
+# TORCH_CUDA selects the torch build. cu130 (the default) is the build of uv.lock and needs an NVIDIA driver
+# of the 580 series or newer, which is what this image is supported on. cu128 is the same torch version built
+# against CUDA 12.8, kept for hosts on an older driver; it is not covered by the release note.
 ARG BASE_IMAGE=iaas-us-cn-beijing.cr.volces.com/physicalai/isaac-lab-base:3.0.0
 FROM ${BASE_IMAGE}
 
@@ -107,7 +115,8 @@ RUN if [ "$NO_MIRROR" != "1" ]; then \
     fi
 
 # ---------------------------------------------------------------------------------------------
-# From here on this file mirrors docker/Dockerfile.v2. See that file for the reasoning.
+# From here on nothing is Volcengine-specific: the branch sources, the torch variant, the SAC port,
+# the packages the base image leaves out, and the entry point.
 # ---------------------------------------------------------------------------------------------
 
 ARG TORCH_CUDA=cu130

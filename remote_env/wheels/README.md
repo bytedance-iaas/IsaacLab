@@ -2,7 +2,7 @@
 
 HeteroPulse is the transport between the env server and the learner of `remote_env/`. It is not published on PyPI, and
 the build network cannot clone from GitHub, so the wheel of a tagged release travels with this repository instead of
-being installed from its tag. `docker/Dockerfile` and `docker/Dockerfile.v2` install it into the image's venv. A learner
+being installed from its tag. `docker/Dockerfile` installs it into the image's venv. A learner
 outside the image (an Ascend NPU host, say) installs it the same way:
 
     pip install remote_env/wheels/heteropulse-0.2.0-py3-none-any.whl
