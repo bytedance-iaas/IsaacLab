@@ -29,9 +29,8 @@
 #     docker build -f docker/Dockerfile --build-arg NO_MIRROR=1 \
 #         --build-arg BASE_IMAGE=nvcr.io/nvidia/isaac-lab:3.0.0 -t <name>:<tag> .
 #
-# TORCH_CUDA selects the torch build. cu130 (the default) is the build of uv.lock and needs an NVIDIA driver
-# of the 580 series or newer, which is what this image is supported on. cu128 is the same torch version built
-# against CUDA 12.8, kept for hosts on an older driver; it is not covered by the release note.
+# The image carries the torch build of uv.lock, 2.11.0+cu130, and is supported on an NVIDIA driver of the
+# 580 series or newer. CUDA 13 reports an older driver as too old and leaves CUDA unavailable.
 ARG BASE_IMAGE=iaas-us-cn-beijing.cr.volces.com/physicalai/isaac-lab-base:3.0.0
 FROM ${BASE_IMAGE}
 
@@ -115,14 +114,9 @@ RUN if [ "$NO_MIRROR" != "1" ]; then \
     fi
 
 # ---------------------------------------------------------------------------------------------
-# From here on nothing is Volcengine-specific: the branch sources, the torch variant, the SAC port,
-# the packages the base image leaves out, and the entry point.
+# From here on nothing is Volcengine-specific: the branch sources, the SAC port, the packages the
+# base image leaves out, and the entry point.
 # ---------------------------------------------------------------------------------------------
-
-ARG TORCH_CUDA=cu130
-ARG TORCH_VERSION=2.11.0
-ARG TORCHVISION_VERSION=0.26.0
-ARG TORCH_INDEX_URL=https://download.pytorch.org/whl
 
 ENV ISAACLAB_PATH=/workspace/isaaclab
 ENV VIRTUAL_ENV=/opt/isaaclab-venv
@@ -131,20 +125,7 @@ ENV VIRTUAL_ENV=/opt/isaaclab-venv
 # so the packages under source/ are picked up in place.
 COPY --chown=isaaclab:isaaclab . ${ISAACLAB_PATH}/
 
-# The cu128 variant swaps torch and torchvision only, for hosts on the 535 / 550 driver series
-# where the locked cu130 build reports the driver as too old. Their CUDA 12 runtime packages are
-# installed alongside; every other package keeps its locked version (torch and torchvision are
-# pinned through the constraints file, so the resolver cannot move them or pull a different
-# build in).
-RUN if [ "${TORCH_CUDA}" != "cu130" ]; then \
-        printf 'torch==%s+%s\ntorchvision==%s+%s\n' \
-            "${TORCH_VERSION}" "${TORCH_CUDA}" "${TORCHVISION_VERSION}" "${TORCH_CUDA}" > /tmp/torch-constraints.txt && \
-        uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache \
-            --extra-index-url "${TORCH_INDEX_URL}/${TORCH_CUDA}" \
-            --index-strategy unsafe-best-match -c /tmp/torch-constraints.txt \
-            "torch==${TORCH_VERSION}+${TORCH_CUDA}" "torchvision==${TORCHVISION_VERSION}+${TORCH_CUDA}" && \
-        rm /tmp/torch-constraints.txt; \
-    fi
+# torch is left as the base image has it: the 2.11.0+cu130 build of uv.lock. Nothing here swaps it.
 
 # SAC and FlashSAC for the locked rsl-rl-lib (sac_port/README.md).
 RUN PATH=${VIRTUAL_ENV}/bin:${PATH} bash ${ISAACLAB_PATH}/sac_port/apply.sh
@@ -162,10 +143,10 @@ RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache \
 # numpy, its only dependency, is already in the venv.
 RUN uv pip install --python ${VIRTUAL_ENV}/bin/python --no-cache --no-deps ${ISAACLAB_PATH}/remote_env/wheels/heteropulse-*.whl
 
-# Fail the build if the variant does not carry the torch build it was asked for, the port did not
-# apply, or video recording, the SuperMimic dependencies or the remote_env transport are unavailable.
+# Fail the build if the image does not carry the expected torch build, the port did not apply, or
+# video recording, the SuperMimic dependencies or the remote_env transport are unavailable.
 RUN ${VIRTUAL_ENV}/bin/python -c "import torch, rsl_rl.runners as r, rsl_rl.algorithms as a, moviepy.editor, tyro, tensordict, mujoco, heteropulse; \
-assert torch.__version__ == '${TORCH_VERSION}+${TORCH_CUDA}', torch.__version__; \
+assert torch.__version__ == '2.11.0+cu130', torch.__version__; \
 r.OffPolicyRunner, a.SAC, a.FlashSAC; print('torch', torch.__version__, 'CUDA', torch.version.cuda, 'heteropulse', heteropulse.__version__)"
 
 # The render entrypoint of docker/charts: it starts Isaac Sim as a WebRTC-streamed workstation in
