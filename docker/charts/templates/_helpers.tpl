@@ -69,7 +69,7 @@ The chart ships no default image tag, so catch it here: an empty tag would other
 {{- fail "image.repository is required." }}
 {{- end }}
 {{- if not .Values.persistence.storageClass }}
-{{- fail "persistence.storageClass is required: an empty storageClassName means 'disable dynamic provisioning' to Kubernetes, so the claim would never bind. Pass --set persistence.storageClass=<class> (kubectl get storageclass)." }}
+{{- fail "persistence.storageClass must not be empty: an empty storageClassName means 'disable dynamic provisioning' to Kubernetes, so the claim would never bind. Keep the chart default (ebs-ssd) or pass --set persistence.storageClass=<class> (kubectl get storageclass)." }}
 {{- end }}
 {{- if not (has .Values.mode (list "train" "render")) }}
 {{- fail (printf "mode must be either \"train\" or \"render\", got %q." .Values.mode) }}

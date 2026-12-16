@@ -3,11 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Defaults are installable-anywhere, not tuned for any one cluster: training mode, no node pin,
-# no image tag and no load balancer. The image serves two different workloads and `mode` picks
-# which one this release runs.
+# Defaults install as they are on a Volcengine cluster, where the storage class below exists. On
+# any other cluster, set persistence.storageClass to a class that cluster has. The rest is
+# cluster-neutral: training mode, no node pin, no load balancer, and image.tag the one value with
+# no default at all. The image serves two different workloads and `mode` picks which one this
+# release runs.
 #
-# Chart 2.0.0 targets Isaac Lab 3.0, which dropped `train.py --stream`. The LiveKit publisher and
+# Chart 2.x targets Isaac Lab 3.0, which dropped `train.py --stream`. The LiveKit publisher and
 # the viewer page that went with it are gone from this chart, and so is LiveKit itself: a training
 # run now shows its view with `--viz viser`, served from inside the training pod. See "BROWSER
 # VIEW OF A TRAINING RUN" at the bottom. A values file from 0.2.x is REFUSED, not ignored.
@@ -81,8 +83,10 @@ resources:
   limits:   { cpu: "32", memory: 256Gi, nvidia.com/gpu: "1" }
 
 persistence:
-  # A block storage class from your cluster. Must support ReadWriteOnce.
-  storageClass: ""
+  # A block storage class that supports ReadWriteOnce. The default is Volcengine's; anywhere else,
+  # override it with a class the cluster actually has (kubectl get storageclass), or the claim
+  # never binds and the pod sits in Pending.
+  storageClass: "ebs-ssd"
   size: 500Gi
   # ⚠️ NOT /workspace, and not /workspace/isaaclab. Isaac Lab and the Isaac Sim install both live
   # under /workspace/isaaclab IN THE IMAGE — mounting a volume over that path hides the entire

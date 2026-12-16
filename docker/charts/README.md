@@ -14,8 +14,8 @@ the run is its own web server and you reach it with `kubectl port-forward`.
 Both get a GPU, a persistent disk and a large `/dev/shm`. Training idles on `sleep infinity`;
 rendering starts Isaac Sim itself, in the foreground, so its log is the container log.
 
-The load balancer is **Volcengine-specific**. `mode=train` renders none of it and installs on any
-cluster.
+The load balancer is Volcengine-specific. `mode=train` renders none of it, and installs on any
+cluster once `persistence.storageClass` names a class that cluster has.
 
 ## Install
 
@@ -23,7 +23,7 @@ cluster.
 
 ```bash
 helm install isaaclab-train ./docker/charts -n isaaclab --create-namespace \
-  --set image.tag=<tag> --set persistence.storageClass=<class>
+  --set image.tag=<tag> --set persistence.storageClass=<block-storage-class>
 ```
 
 **Watching a training run** takes no extra values and no extra release — add `--viz viser` to the
@@ -34,12 +34,14 @@ training command inside the pod and forward port 8080. See
 
 ```bash
 helm install isaaclab-render ./docker/charts -n isaaclab --create-namespace \
-  --set image.tag=<tag> --set persistence.storageClass=<class> \
+  --set image.tag=<tag> --set persistence.storageClass=<block-storage-class> \
   --set mode=render --set streaming.loadBalancer.addressType=PUBLIC
 ```
 
-`image.tag` and `persistence.storageClass` have no defaults the chart could guess, so it fails at
-render time rather than deploying something broken.
+`image.tag` is required: the chart tracks no image version, so an empty tag fails at render time
+rather than deploying something broken. `persistence.storageClass` defaults to `ebs-ssd`, a
+Volcengine class name, so set it to a ReadWriteOnce class from your own cluster. A class that does
+not exist there fails late: the claim never binds and the pod sits in Pending.
 
 Train mode needs no further decision: nothing is published for it and there is no second release
 to install beside it. Any Secret named in `envFromSecrets` (TOS credentials, say) must exist
@@ -365,9 +367,10 @@ these in the namespace you are installing into.
 kubectl get storageclass
 ```
 
-Pick one that supports `ReadWriteOnce` block storage; on Volcengine that is an `ebs-*` class. The
-chart has no default because an empty `storageClassName` means "disable dynamic provisioning" to
-Kubernetes, so the claim would silently never bind.
+Pick one that supports `ReadWriteOnce` block storage; on Volcengine that is an `ebs-*` class, and
+the default `ebs-ssd` is the general-purpose one. What the chart will not accept is an empty value:
+to Kubernetes an empty `storageClassName` means "disable dynamic provisioning", so the claim would
+silently never bind, and the templates fail instead.
 
 > ⚠️ `ebs-*` volumes are **zonal**. A pod rescheduled into another zone can never attach the disk
 > it already has, which is a reason to pin `nodeSelector` once a PVC exists.
@@ -445,6 +448,24 @@ A Secret that exists with the wrong key name is the failure worth ruling out: th
 missing exactly as if the Secret were.
 
 ## Defaults worth knowing
+
+| Value | Default | Notes |
+|---|---|---|
+| `mode` | `train` | `render` adds the load balancer, RBAC and the init container |
+| `image.repository` | `ai-containers-cn-beijing.cr.volces.com/physicalai/isaaclab` | The registry this chart is published alongside; `image.tag` has no default and is required |
+| `persistence.storageClass` | `ebs-ssd` | Volcengine class name; any class must support ReadWriteOnce |
+| `persistence.size` | `500Gi` | Block storage, mounted at `persistence.mountPath` |
+| `persistence.mountPath` | `/data` | Never `/workspace/isaaclab` — a volume there hides the install |
+| `persistence.fsGroup` | `1000` | The image's own uid/gid; without it `/data` is read-only to the pod |
+| `dshmSize` | `16Gi` | `/dev/shm`; the 64Mi container default causes "Bus error" |
+| `resources` | 8C/64Gi → 32C/256Gi, 1 GPU | One GPU suits a render workstation and a training smoke run |
+| `nodeSelector` | `{}` | No node pin; the GPU request is what schedules the pod |
+| `streaming.loadBalancer.addressType` | `PRIVATE` | Render mode has no authentication of its own |
+| `streaming.exposeNvcfPort` | `false` | Port 8011 serves 15 unauthenticated endpoints |
+
+`dshmSize` is memory-backed and counts against `resources.limits.memory`, so keep it well under
+that. The two modes need different hardware, which the chart does not check — see
+[Hardware](#hardware).
 
 - **Ports map 1:1** (`port == targetPort`). Isaac Sim writes the port numbers into the SDP next to
   the public address, so a rewritten port makes the advertised endpoint wrong. This is also why

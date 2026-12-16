@@ -5,16 +5,12 @@
 
 apiVersion: v2
 name: isaaclab
-description: Isaac Lab on Kubernetes — training workloads, or an Isaac Sim workstation streamed over WebRTC
+description: A cloud-native robot-learning platform built on Isaac Lab 3.0, unifying NVIDIA GPU and Ascend NPU compute for simulation, training and world models, with an expanded suite of algorithms and robot tasks.
 type: application
 
 # Chart version. Bump on every packaging change. Independent of appVersion below: the chart can
 # change without the application changing, and vice versa.
-#
-# A MAJOR bump from the 0.2.x line, because this is a breaking change for anyone's values file:
-# stream.* and viewer.* are gone, and a values file that still carries them is refused rather than
-# ignored. See isaaclab.removed.validate in templates/_helpers.tpl.
-version: 2.0.0
+version: 2.1.0
 
 # Isaac Lab release this chart targets. Not the image tag — the chart pins no image (image.tag is
 # required at install time), so this tracks the repository version instead: this branch's own
@@ -35,6 +31,6 @@ keywords:
   - kubernetes
   - helm
 
-home: https://isaac-sim.github.io/IsaacLab/
+home: https://github.com/bytedance-iaas/IsaacLab
 sources:
   - https://github.com/bytedance-iaas/IsaacLab
