@@ -10,7 +10,7 @@ type: application
 
 # Chart version. Bump on every packaging change. Independent of appVersion below: the chart can
 # change without the application changing, and vice versa.
-version: 2.1.0
+version: 2.0.0
 
 # Isaac Lab release this chart targets. Not the image tag — the chart pins no image (image.tag is
 # required at install time), so this tracks the repository version instead: this branch's own
