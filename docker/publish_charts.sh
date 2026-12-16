@@ -19,6 +19,9 @@
 #
 # Optional:
 #   HELM_VERSION             helm to fetch when the runner has none (default: latest)
+#   ALLOW_OVERWRITE=1        push without asking the registry first: replaces a version already
+#                            published with different content, and pushes even when the registry
+#                            will not say whether it is (both normally errors -- see below)
 #
 # Nothing here needs root or a package manager. The CI image runs as nobody on a
 # release old enough that its package sources are gone, so the only things
@@ -123,8 +126,8 @@ printf '%s' "${HELM_REGISTRY_PASSWORD}" |
   helm registry login "${registry}" --username "${HELM_REGISTRY_USERNAME}" \
     --password-stdin --registry-config "${config}"
 
-# A published version is immutable: nothing here overwrites one, and there is no flag that lets
-# it. helm push would replace an existing tag without complaint, leaving two different charts
+# A published version is immutable: nothing here overwrites one unless ALLOW_OVERWRITE=1 says to.
+# helm push would replace an existing tag without complaint, leaving two different charts
 # answering to one number with no way to tell them apart afterwards.
 #
 # The check is on content rather than on presence, because republishing the SAME chart under the
@@ -147,7 +150,9 @@ ref="oci://${registry}/${namespace}/${name}"
 # Only a definite "not found" means the version is unpublished. Any other failure (a 5xx, a
 # timeout, refused credentials) says nothing about it and stops the run, since a push could
 # overwrite a published version. The colon matters: a 401 reads `basic credential not found`.
-if lookup_err="$(helm show chart "${ref}" --version "${version}" --registry-config "${config}" 2>&1 >/dev/null)"; then
+if [[ "${ALLOW_OVERWRITE:-0}" == "1" ]]; then
+  echo "ALLOW_OVERWRITE=1: pushing ${name} ${version} without asking the registry first."
+elif lookup_err="$(helm show chart "${ref}" --version "${version}" --registry-config "${config}" 2>&1 >/dev/null)"; then
   # Without diff there is no way to tell a rebuild from a real conflict, and guessing either way
   # is worse than saying so: guessing "identical" silently drops a changed chart, guessing
   # "different" fails every rebuild.
