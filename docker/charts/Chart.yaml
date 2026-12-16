@@ -10,15 +10,6 @@ type: application
 
 # Chart version. Bump on every packaging change. Independent of appVersion below: the chart can
 # change without the application changing, and vice versa.
-#
-# A MAJOR bump from the 0.2.x line, because this is a breaking change for anyone's values file:
-# stream.* and viewer.* are gone, and a values file that still carries them is refused rather than
-# ignored. See isaaclab.removed.validate in templates/_helpers.tpl.
-#
-# 2.0.0 is the number the whole v2 release goes out under, across the repositories it spans, so
-# the chart stays on it while that release is being put together rather than stepping once per
-# change. Everything already published under it is replaced, which is what ALLOW_OVERWRITE=1 in
-# publish_charts.sh is for; the next change after the release gets a number of its own.
 version: 2.0.0
 
 # Isaac Lab release this chart targets. Not the image tag — the chart pins no image (image.tag is
