@@ -482,7 +482,7 @@ that. The two modes need different hardware, which the chart does not check — 
 - **`args`, never `command`.** The image entrypoint is `tini`; a pod-level `command:` would replace
   it and leave nothing reaping what Isaac Sim re-parents.
 
-## Things that will bite you
+## Notes
 
 **Mounting the volume over the Isaac Lab install.** `/workspace/isaaclab` holds Isaac Lab *and* the
 `_isaac_sim` symlink to the Isaac Sim runtime, in the image. A volume mounted there hides both and
